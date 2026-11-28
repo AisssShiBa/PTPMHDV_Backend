@@ -37,6 +37,8 @@ export class WalletHoldService {
     private readonly limitService: LimitService = new LimitService()
   ) { }
 
+  // Xử lý nghiệp vụ cốt lõi dùng để phong tỏa tạm thời một khoản tiền trong ví một cách an toán
+  // đồng thời (chống trừ lố số dư, chống trùng giao dịch và chống deadlock)
   async createHold(
     userId: string,
     amountValue: string,
@@ -46,6 +48,7 @@ export class WalletHoldService {
     destUserId?: string,
     destOwnerType: OwnerType = OwnerType.USER,
   ) {
+    // Validate đầu vào trước khi mở Transaction.
     const amount = money(amountValue);
     const expiresAt = new Date(expiresAtValue);
     if (expiresAt.getTime() <= Date.now()) {
@@ -53,12 +56,12 @@ export class WalletHoldService {
     }
 
     return await prisma.$transaction(async (tx) => {
-      // 1. Lock Wallets: Lock Wallet first to avoid deadlock
+      // 1. Lock Wallets:
       const ids = await this.ledgerService.getWalletIds(tx, [
         { userId, ownerType }, ...(destUserId ? [{ userId: destUserId, ownerType: destOwnerType }] : [])
       ]);
       if (ids[0] === ids[1]) throw conflict('SAME_WALLET_TRANSFER', 'Wallets must differ');
-      const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, ids);
+      const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, ids); // khóa.
       const wallet = wallets[ids[0]], destWallet = destUserId ? wallets[ids[1]] : null;
 
       const existing = await tx.walletHold.findUnique({
@@ -72,7 +75,7 @@ export class WalletHoldService {
         return { hold: existing, replayed: true };
       }
 
-      assertWalletActive(wallet);
+      assertWalletActive(wallet); // Kiểm tra ví không bị LOCKED.
       if (destWallet) {
         assertWalletActive(destWallet);
       }
@@ -116,17 +119,21 @@ export class WalletHoldService {
     }, { maxWait: 15000, timeout: 25000 });
   }
 
-  // Moves expiresAt forward without touching money: the held amount, the usage
-  // reservation and the status all stay as they are. A caller still settling an
-  // external payment uses this to keep its hold alive across an outcome it cannot
-  // yet observe. Extending is monotonic and PENDING-only, so it can never revive a
-  // hold that was already captured or released.
+  // Tịnh tiến thời hạn expiresAt về phía tương lai mà không đụng chạm đến tiền
+  // bạc: số tiền đang giữ, phần hạn mức đã bảo lưu và trạng thái đều được giữ
+  // nguyên. Một bên gọi (caller) đang xử lý quyết toán thanh toán với bên ngoài 
+  // sẽ sử dụng cơ chế này để duy trì hiệu lực của lệnh giữ tiền (hold) trong lúc
+  // chờ đợi kết quả mà họ chưa thể biết ngày được. Việc gia hạn mang tính đơn điệu
+  // (chỉ được tăng thêm, không được giảm) và Chỉ áp dụng cho trạng thái PENDING, do
+  // đó nó không bao giờ có hể hồi sinh một lệnh giữ tiền đã bị trừ (captured) hoặc 
+  // đã được giải phóng (released).
   async extendHold(
     userId: string,
     referenceId: string,
     expiresAtValue: string,
     ownerType: OwnerType = OwnerType.USER,
   ) {
+    // Kiểm tra các biến số đầu vào.
     const requested = new Date(expiresAtValue);
     if (Number.isNaN(requested.getTime())) {
       throw new DomainException(HttpStatus.BAD_REQUEST, "INVALID_HOLD_EXPIRY", "expiresAt must be a valid date");
@@ -136,8 +143,9 @@ export class WalletHoldService {
     }
 
     return await prisma.$transaction(async (tx) => {
-      // Same lock order as capture/release/sweeper: the Wallet row comes first so
-      // two workers cannot deadlock against each other through WalletHold.
+      // Cùng một thứ tự khóa dòng (Lock Order) giống như các hàm capture, release và tiến trình sweeper: dòng
+      // của bảng wallet luôn được khóa trước, nhờ đó hai worker chạy song song sẽ không bao giờ có thể gây Deadlock
+      // lẫn nhau thông qua bảng WalletHold.  
       const wallet = await this.ledgerService.findWalletTx(tx, userId, ownerType);
       const hold = await tx.walletHold.findUnique({
         where: { sourceWalletId_referenceId: { sourceWalletId: wallet.id, referenceId } }
@@ -151,7 +159,8 @@ export class WalletHoldService {
         throw conflict("HOLD_NOT_EXTENDABLE", "Only a pending hold can be extended");
       }
 
-      // A shorter or equal expiry is a replay, not a request to shrink the hold.
+      // Một mốc thơi gian hết hạn ngắn hơn hoặc bằng thời hạn hiện tại là một request gửi lặp lại (replay), chứ không
+      // phải là một yêu cầu thu ngắn thời gian giữ tiền (shrink the hold)
       if (requested.getTime() <= hold.expiresAt.getTime()) {
         return { hold, replayed: true, extended: false };
       }
@@ -160,8 +169,9 @@ export class WalletHoldService {
           `A hold may not stay open longer than ${HOLD_MAX_LIFETIME_MS}ms`);
       }
 
-      // Conditional on PENDING and on the expiry still being shorter, so a
-      // concurrent release/expiry or a competing extend cannot be overwritten.
+      // Cập nhật có điều kiện (Conditional Update) bắt buộc trạng thái phải là PENDING và mốc thời gian hết hạn trong 
+      // Database vẫn phải ngắn hơn mốc thời gian mới, nhờ đó một tiến trình hủy/ hết hạn đang chạy song song hoặc một 
+      // request gia hạn cạnh tranh khác sẽ không bị ghi đè lên.
       const updated = await tx.walletHold.updateMany({
         where: { id: hold.id, status: HoldStatus.PENDING, expiresAt: { lt: requested } },
         data: { expiresAt: requested }
@@ -180,6 +190,7 @@ export class WalletHoldService {
     referenceId: string,
     ownerType: OwnerType = OwnerType.USER,
   ) {
+    // 1. Mở Transaction & Khóa tài khoản chống xung đột (Locking).
     const result = await prisma.$transaction(async (tx) => {
       const source = await tx.wallet.findUnique({ where: { userId_ownerType: { userId, ownerType } } });
       if (!source) throw new DomainException(404, 'WALLET_NOT_FOUND', 'Wallet not found');
@@ -188,18 +199,22 @@ export class WalletHoldService {
       const ids = [source.id];
       if (candidate.destinationWalletId) ids.push(candidate.destinationWalletId);
       else {
-        // A hold with no explicit destination is settlement-bound: cash-out and
-        // every other platform payment settle into SYSTEM SETTLEMENT (plan §5.4
-        // K12). MAIN stays the default for admin adjustments only.
+        // Một lệnh giữ tiền mà không có ví nhận đích danh (no explicit destination)
+        // thì được hiểu là ràng buộc quyết toán (settlement-bound): lệnh rút tiền mặt
+        // (cash-out) và mọi khoản thanh toán dịch vụ khác trên nền tảng sẽ được quyết 
+        // toán chuyển vào ví SYSTEM SETTLEMENT (theo kế hoạch mục 5.4 nhiệm vụ K12).
+        // Ví MAIN của ệ thống sẽ chỉ giữ vai trò mặc định cho các bút toán điều chỉnh
+        // của Admin mà thôi.
         const system = await tx.wallet.findUniqueOrThrow({ where: { systemCode: CAPTURE_SYSTEM_CODE } });
         ids.push(system.id);
       }
-      const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, ids);
+      const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, ids); // Khóa ví.
       const wallet = wallets[source.id];
       const hold = await tx.walletHold.findUnique({
         where: { sourceWalletId_referenceId: { sourceWalletId: wallet.id, referenceId } }
       });
 
+      // 2. Kiểm tra các trạng thái kết thức (Idempotency & replay).
       if (!hold) throw new DomainException(HttpStatus.NOT_FOUND, "HOLD_NOT_FOUND", "Hold was not found");
 
       if (hold.status === HoldStatus.CAPTURED) {
@@ -214,6 +229,7 @@ export class WalletHoldService {
         throw conflict("HOLD_NOT_CAPTURABLE", "Hold has already been released");
       }
 
+      // 3. Tự động xử lý hết hạn tại chỗ (Inline Expiry & Refund).
       // Xử lý Hold hết hạn inline
       if (hold.expiresAt.getTime() <= Date.now()) {
         const updated = await tx.walletHold.updateMany({
@@ -242,17 +258,21 @@ export class WalletHoldService {
           }
         }
 
-        // Commit the release and usage refund first. Throwing inside the
-        // transaction would roll them back and leave this hold PENDING.
+        // Hãy hoàn tất việc giải phóng tiền đóng băng và hoàn lại hạn mức 
+        // chi tiết trước. Nếu ném ra lỗi (throw error) ngay bên trong transaction
+        // này thì sẽ làm rollback (hoàn tác) toàn bộ những thao tác đó, và
+        // khiến cho lệnh giữ tiền này tiếp tục bị kẹt lại ở trạng thái PENDING.
         return { expired: true as const };
       }
 
+      // 4. Thực hiện chuyển tiền số cái & cập nhật CAPTURED.
       let destWallet;
       if (hold.destinationWalletId) {
         const found = await tx.wallet.findUnique({ where: { id: hold.destinationWalletId } });
         if (!found) throw new DomainException(HttpStatus.NOT_FOUND, "DESTINATION_NOT_FOUND", "Destination wallet not found");
         destWallet = found;
       } else {
+        // Khóa ví.
         destWallet = await this.ledgerService.getSystemWalletTx(tx, CAPTURE_SYSTEM_CODE);
       }
 
@@ -280,6 +300,7 @@ export class WalletHoldService {
         replayed: movement.replayed,
       };
     }, { maxWait: 15000, timeout: 25000 });
+    // 5. Xử lý sau khi hoàn tất Transaction (Outbox Drain).
     if (result.expired) throw conflict("HOLD_EXPIRED", "Hold has expired and was released");
     void drainOutbox().catch(error => {
       console.error('[Wallet Outbox] Post-commit drain failed', error instanceof Error ? error.message : 'unknown error');

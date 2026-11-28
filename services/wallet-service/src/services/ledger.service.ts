@@ -26,6 +26,8 @@ export class LedgerService {
     }
   }
 
+  // Kiểm tra có tồn tại không
+  // Dùng để tra cứu thông tin bên ngoài -> danh sách khóa chính id của ví trong bảng Wallet.
   async getWalletIds(
     tx: Prisma.TransactionClient, 
     specs: { userId?: string; ownerType: OwnerType; systemCode?: SystemWalletCode }[]
@@ -50,6 +52,7 @@ export class LedgerService {
     return ids;
   }
 
+  // Dùng để khóa cứng các dòng ví trong Database rồi đọc dữ liệu mới nhất của các ví đó ra trong phạm vi transaction hiện tại.
   async lockAndFetchWalletsTx(tx: Prisma.TransactionClient, ids: number[]): Promise<Record<number, Wallet>> {
     const sortedIds = [...new Set(ids)].sort((a, b) => a - b);
     if (sortedIds.length > 0) {
@@ -154,6 +157,7 @@ export class LedgerService {
     return result;
   }
 
+  // Tìm và khóa (Lock) một Ví Hệ Thống (System Wallet) bên trong một Database Transaction.
   async getSystemWalletTx(tx: Prisma.TransactionClient, systemCode: SystemWalletCode = SystemWalletCode.SETTLEMENT): Promise<Wallet> {
     const ids = await this.getWalletIds(tx, [{ ownerType: OwnerType.SYSTEM, systemCode }]);
     const wallets = await this.lockAndFetchWalletsTx(tx, ids);
@@ -166,6 +170,9 @@ export class LedgerService {
     return wallets[ids[0]];
   }
 
+  // Thực hiện:
+  //  - Thực hiện trừ/ cộng tiền thật giữa 2 ví.
+  //  - Ghi vết kế toán bút toán kép (Double-Entry) để phục vụ đối soát, sao kê và kiểm toán sau này.
   async moveMoneyTxInternal(tx: Prisma.TransactionClient, input: {
     fromWallet: Wallet;
     toWallet: Wallet;
@@ -178,6 +185,7 @@ export class LedgerService {
   }) {
     const { fromWallet, toWallet, amount } = input;
 
+    // 1. Chống thực hiện lặp lại (Idempotency Check)
     const replay = await tx.ledgerEntry.findUnique({
       where: { walletId_referenceId: { walletId: fromWallet.id, referenceId: input.referenceId } }
     });
@@ -188,6 +196,7 @@ export class LedgerService {
         replay.transferType !== input.transferType ||
         !replay.amount.equals(amount)
       ) {
+        // Ném lỗi gian lận cùng key nhưng tiền hoặc loại giao dịch đổi.
         throw conflict("REFERENCE_ID_REUSED", "referenceId was used with a different operation");
       }
 
@@ -202,6 +211,7 @@ export class LedgerService {
       };
     }
 
+    // 2. Kiểm tra trạng thái hoạt động và đơn vị tiền tệ.
     assertWalletActive(fromWallet, input.bypassLockedFrom);
     assertWalletActive(toWallet, false);
 

@@ -18,7 +18,9 @@ export const create = async (req: Request, res: Response) => {
   res.status(result.created ? 201 : 200).json({ success: true, data: { ...walletView(result.wallet), created: result.created } });
 };
 
+// Dùng để lấy thông tin chi tiết ví và hạn mức chi tiêu của chính dùng đang đăng nhập.
 export const getMe = async (req: Request, res: Response) => {
+  // Kiểm tra xác thực.
   const auth = (req as any).auth;
   if (!auth?.userId) {
     console.warn(JSON.stringify({
@@ -33,7 +35,9 @@ export const getMe = async (req: Request, res: Response) => {
   }
 
   try {
+    // Lấy thông tin ví.
     const wallet = await walletService.getBalance(auth.userId, OwnerType.USER);
+    // Lấy cấp KYC và hạn mức ngày/tháng.
     const kycTier = typeof auth.kycTier === 'number' ? auth.kycTier : (wallet.kycTier ?? 0);
     const limitInfo = await limitService.getUsageAndLimits(auth.userId, kycTier);
 
@@ -202,6 +206,7 @@ export const getMeLedger = async (req: Request, res: Response) => {
   }
 };
 
+// Lấy số dư và trạng thái hiện tại của một ví theo userId  
 export const getBalance = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
@@ -218,6 +223,7 @@ export const getBalance = async (req: Request, res: Response) => {
   });
 };
 
+// Phong tỏa tiền (giữ tiền) để thực hiện thanh toán.
 export const hold = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
@@ -239,6 +245,7 @@ export const hold = async (req: Request, res: Response) => {
   });
 };
 
+// Mở rộng thời gian tạm giữ tiền cho một khoản hold đang ở trạng thái chờ (PENDING)
 export const extend = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
@@ -255,6 +262,7 @@ export const extend = async (req: Request, res: Response) => {
   });
 };
 
+// Xử lý "Trừ tiền thật vĩnh viễn" cho một giao dịch trước đó đã được đóng băng/ tạm giữ tiền (Hold).
 export const capture = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
