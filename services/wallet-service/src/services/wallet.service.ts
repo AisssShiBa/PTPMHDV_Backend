@@ -50,6 +50,8 @@ export class WalletService {
     });
   }
 
+  //Lấy số dư và trạng thái hiện tại của một ví theo userId 
+  //  - Hỗ trợ tìm kiếm ví user/ merchant/System
   async getBalance(userId: string, ownerType: OwnerType = OwnerType.USER, systemCode?: SystemWalletCode) {
     let where: Prisma.WalletWhereInput;
     if (systemCode) {

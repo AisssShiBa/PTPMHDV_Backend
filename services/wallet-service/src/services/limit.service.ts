@@ -100,8 +100,8 @@ export class LimitService {
 
   /**
    * checkAndReserve
-   * Runs within an existing caller transaction.
-   * Lock order: Caller MUST have locked Wallet first, then checkAndReserve locks UserDailyUsage.
+   * Chạy chung bên trong transaction sẵn có của hàm gọi
+   * Thứ tự khóa: hàm gọi bắt buộc phải khóa dòng Wallet trước, sau đó checkAndReserve mới khóa dòng UserDailyUsage.
    */
   async checkAndReserve(
     tx: Prisma.TransactionClient,
