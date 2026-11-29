@@ -277,6 +277,7 @@ export const capture = async (req: Request, res: Response) => {
   });
 };
 
+// Giải phóng tiền đang bị hold.
 export const release = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
@@ -285,6 +286,7 @@ export const release = async (req: Request, res: Response) => {
   res.json({ success: true, data: { id: hold.id, status: hold.status, replayed } });
 };
 
+// Chuyển tiền trực tiếp giữa 2 ví người dùng (P2P Tranfer)
 export const transfer = async (req: Request, res: Response) => {
   const fromUserId = req.params.userId as string;
   const result = await ledgerService.transfer({ fromUserId, ...req.body });
@@ -298,6 +300,7 @@ export const transfer = async (req: Request, res: Response) => {
   });
 };
 
+// Dùng để cộng tiền vào ví người dùng từ ví hệ thống.
 export const credit = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
@@ -350,6 +353,7 @@ export const history = async (req: Request, res: Response) => {
   });
 };
 
+// Thực hiện hoàn tiền.
 export const refund = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;

@@ -317,18 +317,21 @@ export class WalletHoldService {
   ) {
     return await prisma.$transaction(async (tx) => {
       const wallet = await this.ledgerService.findWalletTx(tx, userId, ownerType);
-      // Khóa ví trước để đảm bảo thứ tự khóa nhất quán (Ví -> Hold)
+      //1. Khóa ví trước để đảm bảo thứ tự khóa nhất quán (Ví -> Hold)
+      // Chống tranh chấp.
       await tx.$queryRaw`SELECT id FROM "Wallet" WHERE id = ${wallet.id} FOR UPDATE`;
       const hold = await tx.walletHold.findUnique({
         where: { sourceWalletId_referenceId: { sourceWalletId: wallet.id, referenceId } }
       });
 
+      //2. Kiểm tra trạng thái Hold.
       if (!hold) throw new DomainException(HttpStatus.NOT_FOUND, "HOLD_NOT_FOUND", "Hold was not found");
       if (hold.status === HoldStatus.CAPTURED) throw conflict("HOLD_ALREADY_CAPTURED", "Captured holds cannot be released");
       if (hold.status === HoldStatus.RELEASED || hold.status === HoldStatus.EXPIRED) {
         return { hold, replayed: true };
       }
 
+      //3. Cập nhật trạng thái nguyên tử 
       const status = hold.expiresAt.getTime() <= Date.now() ? HoldStatus.EXPIRED : HoldStatus.RELEASED;
 
       // Idempotent state transition: updateMany chỉ thành công khi status đang là PENDING
@@ -337,6 +340,7 @@ export class WalletHoldService {
         data: { status }
       });
 
+      //4. Giải phóng tiền và hoàn hạn mức chi tiêu.
       if (updated.count === 1) {
         const currentHeld = wallet.heldBalance;
         if (currentHeld.lt(hold.amount)) {
@@ -630,7 +634,7 @@ export class WalletHoldService {
         throw new DomainException(HttpStatus.NOT_FOUND, 'CAPTURE_NOT_FOUND', 'Original capture not found');
       }
 
-      // Lũy đẳng và Chống hoàn đôi
+      // 6. Lũy đẳng và Chống hoàn đôi
       if (hold.status === HoldStatus.REFUNDED) {
         if (hold.refundReferenceId === input.referenceId) {
           if (!hold.amount.equals(reqAmount)) {
@@ -650,7 +654,7 @@ export class WalletHoldService {
         }
       }
 
-      // 6. Kiểm tra số tiền hoàn (chỉ hỗ trợ hoàn toàn phần)
+      // 7. Kiểm tra số tiền hoàn (chỉ hỗ trợ hoàn toàn phần)
       if (!hold.amount.equals(reqAmount)) {
         throw new DomainException(422, 'AMOUNT_MISMATCH', 'Refund amount does not match original capture amount', {
           capturedAmount: hold.amount.toString(),
@@ -658,7 +662,7 @@ export class WalletHoldService {
         });
       }
 
-      // 7. Kiểm tra số dư ví bị trừ (INSUFFICIENT_FUNDS)
+      // 8. Kiểm tra số dư ví bị trừ (INSUFFICIENT_FUNDS)
       const available = lockedFrom.balance.sub(lockedFrom.heldBalance);
       if (lockedFrom.ownerType !== OwnerType.SYSTEM && available.lt(reqAmount)) {
         throw new DomainException(422, 'INSUFFICIENT_FUNDS', 'Insufficient available balance for refund', {
@@ -668,7 +672,7 @@ export class WalletHoldService {
         });
       }
 
-      // 8. Thực hiện bút toán đảo chiều (Debit lockedFrom, Credit lockedSource)
+      // 9. Thực hiện bút toán đảo chiều (Debit lockedFrom, Credit lockedSource)
       const movement = await this.ledgerService.moveMoneyTxInternal(tx, {
         fromWallet: lockedFrom,
         toWallet: lockedSource,
@@ -678,7 +682,7 @@ export class WalletHoldService {
         note: `Refund for ${input.originalReferenceId}`,
       });
 
-      // 9. Cập nhật trạng thái WalletHold thành REFUNDED
+      // 10. Cập nhật trạng thái WalletHold thành REFUNDED
       await tx.walletHold.update({
         where: { id: hold.id },
         data: {
