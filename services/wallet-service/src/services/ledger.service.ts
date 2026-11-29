@@ -64,29 +64,44 @@ export class LedgerService {
     return map;
   }
 
+  /* 
+  Trung tâm xử lú nghiệp vụ chuyển tiền P2P giữa 2 người dùng ở tầng service:
+    - Toàn vẹn số dư (ACID).
+    - Chống Deadlock.
+    - Kiểm soát hạn mức theo KYC.
+    - Chống giao dịch trùng (Idempotency).
+    - GHi sổ cái kép.
+  */
   async transfer(dto: TransferDto) {
+    // 1. Kiểm tra tính hợp lệ & Định dạng tiền.
+    // Chặn chuyển cho chính mình.
     if (dto.fromUserId === dto.toUserId) {
       throw new DomainException(HttpStatus.BAD_REQUEST, "SAME_WALLET_TRANSFER", "Wallets must differ");
     }
     const amount = money(dto.amount);
 
+    // 2. Mở Database Transaction & Khóa ví chống Deadlock.
     const result = await prisma.$transaction(async (tx) => {
       const ids = await this.getWalletIds(tx, [
         { userId: dto.fromUserId, ownerType: OwnerType.USER },
         { userId: dto.toUserId, ownerType: OwnerType.USER }
       ]);
+      // Khó ví. 
       const wallets = await this.lockAndFetchWalletsTx(tx, ids);
       const from = wallets[ids[0]];
       const to = wallets[ids[1]];
 
+      // 3. Kiểm tra trùng lặp (Idempotency Check).
       const replay = await tx.ledgerEntry.findUnique({
         where: { walletId_referenceId: { walletId: from.id, referenceId: dto.referenceId } }
       });
 
+      // 4. Kiểm tra và giữ hạn mức ngày theo KYC (Daily Limit)
       if (!replay && from.ownerType === OwnerType.USER && from.userId) {
         await this.limitService.checkAndReserve(tx, from.userId, amount, from.kycTier ?? 0);
       }
 
+      // 5. Thực hiện dịch chuyển dòng tiền. (Ghi số kép - Double-entry).
       return await this.moveMoneyTxInternal(tx, {
         fromWallet: from,
         toWallet: to,
@@ -95,6 +110,7 @@ export class LedgerService {
         transferType: TransferType.P2P_TRANSFER,
       });
     }, { maxWait: 15000, timeout: 25000 });
+    // 6. Bắn sự kiện Outbox sau khi Commit thành công.
     void drainOutbox().catch(error => {
       console.error("[Wallet Outbox] Post-commit drain failed", error instanceof Error ? error.message : "unknown error");
     });
@@ -217,6 +233,7 @@ export class LedgerService {
 
     if (fromWallet.currency !== toWallet.currency) throw conflict("CURRENCY_MISMATCH", "Wallet currencies must match");
 
+    // 3. Kiểm tra và khấu trừ số dư ví nguồn (trừ tiền hold, tiền đi ra khỏi ví thật).
     if (input.consumeHeldFrom) {
       if (fromWallet.heldBalance.lt(amount)) throw conflict("HOLD_BALANCE_INCONSISTENT", "Hold amount exceeds held balance");
       await tx.wallet.update({
@@ -227,6 +244,7 @@ export class LedgerService {
       throw insufficientBalance();
     }
 
+    // 4. Cập nhật số dư 2 ví trong Database.
     const updatedSource = await tx.wallet.update({
       where: { id: fromWallet.id },
       data: { balance: { decrement: amount } }
@@ -239,36 +257,40 @@ export class LedgerService {
 
     const transactionId = randomUUID();
 
+    // 5. Bút toán kép vào Sổ cái kế toán (Double-Entry Ledger).
+    // 5.1 Ghi nợ (DEBIT) cho ví nguồn.
     await tx.ledgerEntry.create({
       data: {
         transactionId,
         walletId: fromWallet.id,
-        direction: LedgerDirection.DEBIT,
+        direction: LedgerDirection.DEBIT, // Chiều trừ tiền.
         amount,
-        balanceAfter: updatedSource.balance,
+        balanceAfter: updatedSource.balance, // Số dư ví sau khi bị trừ.
         referenceId: input.referenceId,
         transferType: input.transferType,
         note: input.note,
       }
     });
 
+    // 5.2 Ghi có (CREDIT) cho ví đích.
     await tx.ledgerEntry.create({
       data: {
         transactionId,
         walletId: toWallet.id,
-        direction: LedgerDirection.CREDIT,
+        direction: LedgerDirection.CREDIT, // Chiều cộng tiền.
         amount,
-        balanceAfter: updatedDest.balance,
+        balanceAfter: updatedDest.balance, // Số dư ví sau khi được cộng.
         referenceId: input.referenceId,
         transferType: input.transferType,
         note: input.note,
       }
     });
 
+    // 6. Ghi nhận sự kiện Outbox để bắn thông báo.
     if (fromWallet.ownerType === OwnerType.USER && fromWallet.userId) {
       await tx.walletOutboxEvent.create({
         data: {
-          topic: 'wallet.balance_deducted',
+          topic: 'wallet.balance_deducted', // Sự kiện trừ tiền
           payload: {
             userId: fromWallet.userId,
             amount: decimalToString(amount),
@@ -286,7 +308,7 @@ export class LedgerService {
     if (toWallet.ownerType === OwnerType.USER && toWallet.userId) {
       await tx.walletOutboxEvent.create({
         data: {
-          topic: 'wallet.balance_added',
+          topic: 'wallet.balance_added', // Sự kiện cộng tiền
           payload: {
             userId: toWallet.userId,
             amount: decimalToString(amount),
@@ -301,6 +323,7 @@ export class LedgerService {
       });
     }
 
+    // 7. Trả kết quả hoàn tất.
     return {
       sourceWallet: updatedSource,
       destinationWallet: updatedDest,

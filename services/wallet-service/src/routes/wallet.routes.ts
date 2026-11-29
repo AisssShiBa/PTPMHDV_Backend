@@ -33,8 +33,8 @@ router.get('/transactions/lookup', requireInternalOrAdmin, walletController.look
 router.get('/me/ledger', walletController.getMeLedger);
 router.get('/me', walletController.getMe);
 
-// Route parameters are available only after Express matches the route.
-// Keep the router-level guard for body-based ownership and check :userId here.
+// Các tham số đường dẫn như :userId chỉ xuất hiện sau khi Express khớp vào đúng route.
+// Vẫn giữ chốt chặn ở cấp router cho các route lấy userId trong Body, còn kiểm tra :userId trên URL phải làm tại đây.
 router.get('/:userId/balance', requireOwnerOrAdmin, validate(schemas.ownerIdParamSchema.merge(schemas.ownerTypeQuerySchema)), walletController.getBalance);
 router.post('/:userId/hold', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.holdSchema), walletController.hold);
 router.post('/:userId/hold/extend', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.extendSchema), walletController.extend);
