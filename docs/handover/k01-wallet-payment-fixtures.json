@@ -1,0 +1,200 @@
+{
+  "meta": {
+    "taskId": "K01",
+    "contracts": ["C01", "C02", "C07", "C12"],
+    "testRef": "T02",
+    "owner": "Khoa",
+    "recipient": "Dat",
+    "unblocks": "D01",
+    "baseCommit": "3cd5601",
+    "redacted": true,
+    "generatedAt": "2026-11-30",
+    "policy": "Wire contract reflects actual backend responses. Do not change backend API to match legacy client types."
+  },
+  "enums": {
+    "WalletStatus": ["ACTIVE", "LOCKED"],
+    "LedgerDirection": ["DEBIT", "CREDIT"],
+    "TransferType": [
+      "TOPUP",
+      "PAYMENT",
+      "REFUND",
+      "P2P_TRANSFER",
+      "ADJUSTMENT"
+    ],
+    "PaymentStatus": [
+      "PENDING",
+      "PROCESSING",
+      "SUCCESS",
+      "FAILED",
+      "REFUNDED",
+      "REFUNDING",
+      "REFUND_FAILED",
+      "CANCELLED",
+      "EXPIRED"
+    ],
+    "PaymentType": [
+      "CARD_TOPUP",
+      "BUS_TICKET",
+      "MOVIE_TICKET",
+      "TRAIN_TICKET",
+      "WALLET_TRANSFER",
+      "PHONE_TOPUP",
+      "BILL_PAYMENT"
+    ]
+  },
+  "queryMappings": {
+    "walletMeLedger": {
+      "type": {
+        "ALL": null,
+        "TRANSFER": "P2P_TRANSFER",
+        "P2P_TRANSFER": "P2P_TRANSFER",
+        "WITHDRAW": "EMPTY_RESULT_SHORT_CIRCUIT",
+        "TOPUP": "TOPUP",
+        "PAYMENT": "PAYMENT",
+        "REFUND": "REFUND",
+        "ADJUSTMENT": "ADJUSTMENT"
+      },
+      "direction": {
+        "ALL": null,
+        "IN": "CREDIT",
+        "CREDIT": "CREDIT",
+        "OUT": "DEBIT",
+        "DEBIT": "DEBIT"
+      },
+      "limit": {
+        "default": 20,
+        "min": 1,
+        "max": 100
+      }
+    }
+  },
+  "fixtures": {
+    "GET /api/wallets/me": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": {
+          "id": 101,
+          "userId": "usr_redacted_001",
+          "balance": "1250000.00",
+          "heldBalance": "50000.00",
+          "availableBalance": "1200000.00",
+          "currency": "VND",
+          "status": "ACTIVE",
+          "kycTier": 1,
+          "dailyLimit": "5000000.00",
+          "dailyUsed": "200000.00",
+          "monthlyLimit": "20000000.00",
+          "monthlyUsed": "1500000.00",
+          "createdAt": "2026-11-01T00:00:00.000Z",
+          "updatedAt": "2026-11-30T08:00:00.000Z"
+        }
+      }
+    },
+    "GET /api/wallets/me/ledger": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": {
+          "items": [
+            {
+              "id": "1002",
+              "transactionId": "550e8400-e29b-41d4-a716-446655440002",
+              "direction": "DEBIT",
+              "amount": "50000.00",
+              "balanceAfter": "1200000.00",
+              "referenceId": "pay_redacted_002",
+              "transferType": "P2P_TRANSFER",
+              "note": "Chuyen tien an trua",
+              "createdAt": "2026-11-30T08:30:00.000Z"
+            },
+            {
+              "id": "1001",
+              "transactionId": "550e8400-e29b-41d4-a716-446655440001",
+              "direction": "CREDIT",
+              "amount": "200000.00",
+              "balanceAfter": "1250000.00",
+              "referenceId": "topup_redacted_001",
+              "transferType": "TOPUP",
+              "note": null,
+              "createdAt": "2026-11-30T08:15:00.000Z"
+            }
+          ],
+          "nextCursor": "eyJjcmVhdGVkQXQiOiIyMDI2LTExLTMwVDA4OjE1OjAwLjAwMFoiLCJpZCI6IjEwMDEifQ"
+        }
+      }
+    },
+    "GET /api/wallets/me/ledger?type=WITHDRAW": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": {
+          "items": [],
+          "nextCursor": null
+        }
+      }
+    },
+    "GET /api/payments/:id": {
+      "status": 200,
+      "body": {
+        "success": true,
+        "data": {
+          "id": "61b1f874-c87d-4a11-8912-3c1234567890",
+          "userId": "usr_redacted_001",
+          "workflow": "IDLE",
+          "amount": "50000",
+          "type": "WALLET_TRANSFER",
+          "referenceId": "usr_redacted_002",
+          "destinationUserId": "usr_redacted_002",
+          "destinationOwnerType": "USER",
+          "callbackTopic": "payment.p2p.events",
+          "idempotencyKey": "idem_redacted_001",
+          "idempotencyStatus": "COMPLETED",
+          "idempotencyExpiresAt": "2026-12-01T08:30:00.000Z",
+          "status": "SUCCESS",
+          "failureReason": null,
+          "failureCode": null,
+          "refundAttempts": 0,
+          "nextRefundAttemptAt": null,
+          "refundRequestedAt": null,
+          "refundedAt": null,
+          "needsAttention": false,
+          "holdId": "hold_redacted_001",
+          "holdExpiresAt": "2026-11-30T08:45:00.000Z",
+          "workerLeaseUntil": null,
+          "attempt": 1,
+          "createdAt": "2026-11-30T08:29:00.000Z",
+          "updatedAt": "2026-11-30T08:30:00.000Z",
+          "histories": [
+            {
+              "id": "71b1f874-c87d-4a11-8912-3c1234567891",
+              "paymentId": "61b1f874-c87d-4a11-8912-3c1234567890",
+              "fromStatus": null,
+              "toStatus": "PENDING",
+              "note": "Payment checkout created",
+              "changedAt": "2026-11-30T08:29:00.000Z"
+            },
+            {
+              "id": "71b1f874-c87d-4a11-8912-3c1234567892",
+              "paymentId": "61b1f874-c87d-4a11-8912-3c1234567890",
+              "fromStatus": "PROCESSING",
+              "toStatus": "SUCCESS",
+              "note": "Payment confirmed",
+              "changedAt": "2026-11-30T08:30:00.000Z"
+            }
+          ]
+        }
+      }
+    },
+    "ERROR_SAMPLE_400_INVALID_CURSOR": {
+      "status": 400,
+      "body": {
+        "success": false,
+        "error": {
+          "code": "INVALID_CURSOR",
+          "message": "Cursor phân trang không hợp lệ"
+        }
+      }
+    }
+  }
+}
