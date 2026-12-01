@@ -1,8 +1,9 @@
 import { prisma } from '../config/prisma'
+import { env } from '../config/env'
 import { transaction } from '../utils/transaction'
 import { HttpError } from '../utils/errors'
 import { enqueue } from './merchant.service'
-import { QR_VERSION, signOutletQr } from './qr.service'
+import { QR_VERSION, signOutletQr, verifyOutletQrWithStatus } from './qr.service'
 
 export async function createOutlet(merchantId: string, data: { name: string; code: string }) {
   return transaction(async tx => {
@@ -47,5 +48,50 @@ export async function getOutletQr(merchantId: string, outletId: string) {
   return {
     version: QR_VERSION, merchantId: merchant.id, outletId: outlet.id, outletCode: outlet.code,
     issuedAt, token, signature, algorithm: 'HMAC-SHA256'
+  }
+}
+
+export async function verifyScannedOutletQr(token: string) {
+  const verified = verifyOutletQrWithStatus(token, { ttlMs: env.merchantQrTtlMs })
+  if (verified.status === 'invalid') {
+    throw new HttpError(400, 'INVALID_QR', 'Invalid or tampered outlet QR token')
+  }
+  if (verified.status === 'expired') {
+    throw new HttpError(410, 'QR_EXPIRED', 'Outlet QR token has expired')
+  }
+
+  const { payload, expiresAt } = verified
+  const merchant = await prisma.merchant.findFirst({
+    where: { id: payload.merchantId, deletedAt: null }
+  })
+  if (!merchant) {
+    throw new HttpError(404, 'NOT_FOUND', 'Merchant not found')
+  }
+  if (merchant.status !== 'APPROVED') {
+    throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
+  }
+
+  const outlet = await prisma.outlet.findFirst({
+    where: { id: payload.outletId, merchantId: merchant.id }
+  })
+  if (!outlet || outlet.code !== payload.outletCode) {
+    throw new HttpError(404, 'OUTLET_NOT_FOUND', 'Outlet not found')
+  }
+
+  return {
+    verified: true as const,
+    merchantId: merchant.id,
+    merchantOwnerAuthUserId: merchant.ownerId,
+    businessName: merchant.businessName,
+    merchantStatus: merchant.status,
+    outletId: outlet.id,
+    outletCode: outlet.code,
+    outletName: outlet.name,
+    issuedAt: payload.issuedAt,
+    expiresAt,
+    paymentDestination: {
+      destinationUserId: merchant.id,
+      destinationOwnerType: 'MERCHANT' as const
+    }
   }
 }

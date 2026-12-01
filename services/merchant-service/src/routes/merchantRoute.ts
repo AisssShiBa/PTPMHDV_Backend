@@ -7,6 +7,7 @@ const router = Router()
 router.post('/register', validate(schema.registerMerchantSchema), controller.registerMerchant)
 router.get('/', validate(schema.listMerchantsSchema), controller.getMerchants)
 router.get('/me', controller.getMyMerchant)
+router.post('/qr/verify', validate(schema.verifyOutletQrSchema), controller.verifyMerchantOutletQr)
 // Nested resources are declared before the bare /:id handlers.
 router.post('/:id/outlets', validate(schema.createOutletSchema), controller.createMerchantOutlet)
 router.get('/:id/outlets', validate(schema.listOutletsSchema), controller.getMerchantOutlets)

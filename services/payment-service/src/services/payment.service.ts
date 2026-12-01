@@ -829,8 +829,13 @@ export class PaymentService {
   // Sau đó user sẽ confirm payment để hoàn tất transaction
   // Hoặc user có thể cancel payment để hoàn tác transaction
   // ** Luồng này dùng cho người dùng cuối user
-  async p2pQuote(senderId: string, destinationUserId: string, amountStr: string) {
-    if (senderId === destinationUserId) {
+  async p2pQuote(
+    senderId: string,
+    destinationUserId: string,
+    amountStr: string,
+    destinationOwnerType: 'USER' | 'MERCHANT' | 'SYSTEM' = 'USER'
+  ) {
+    if (destinationOwnerType === 'USER' && senderId === destinationUserId) {
       throw new DomainException(400, 'SELF_TRANSFER_NOT_ALLOWED', 'Không thể chuyển tiền cho chính mình');
     }
 
@@ -840,13 +845,16 @@ export class PaymentService {
     }
 
     // 1. Kiểm tra ví người nhận có tồn tại không
-    const destWallet = await this.walletClient.getBalance(destinationUserId);
+    const destWallet = await this.walletClient.getBalance(destinationUserId, destinationOwnerType);
     if (!destWallet) {
       throw new DomainException(404, 'DESTINATION_WALLET_NOT_FOUND', 'Người nhận không tồn tại hoặc chưa kích hoạt ví');
     }
+    if (destWallet.status && destWallet.status !== 'ACTIVE') {
+      throw new DomainException(400, 'DESTINATION_WALLET_NOT_ACTIVE', 'Ví người nhận không ở trạng thái hoạt động');
+    }
 
     // 2. Kiểm tra số dư khả dụng của người gửi
-    const senderWallet = await this.walletClient.getBalance(senderId);
+    const senderWallet = await this.walletClient.getBalance(senderId, 'USER');
     if (!senderWallet) {
       throw new DomainException(404, 'SENDER_WALLET_NOT_FOUND', 'Ví người gửi không tồn tại');
     }
@@ -861,6 +869,7 @@ export class PaymentService {
 
     return {
       destinationUserId,
+      destinationOwnerType,
       amount: amountStr,
       fee: 0,
       expiresAt

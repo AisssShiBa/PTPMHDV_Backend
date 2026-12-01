@@ -4,7 +4,7 @@ import { prisma } from '../config/prisma'
 import { requireAdmin, requireOwner } from '../utils/access'
 import { HttpError } from '../utils/errors'
 import { findMerchantById, register, changeStatus, updateProfile } from '../services/merchant.service'
-import { createOutlet, listOutlets, getOutletQr } from '../services/outlet.service'
+import { createOutlet, listOutlets, getOutletQr, verifyScannedOutletQr } from '../services/outlet.service'
 import { issueApiKey, revokeApiKey } from '../services/merchant-api-key.service'
 
 export async function registerMerchant(req: RequestWithContext, res: Response) {
@@ -72,6 +72,15 @@ export async function getMerchantOutletQr(req: RequestWithContext, res: Response
   // Signed payloads are per-request; never let an intermediary cache them.
   res.setHeader('Cache-Control', 'no-store')
   return res.json({ success: true, message: 'Success', data: qr })
+}
+// Customer-callable endpoint (any authenticated caller, never owner-only):
+// verifies the signed outlet QR server-side and returns the payment destination.
+export async function verifyMerchantOutletQr(req: RequestWithContext, res: Response) {
+  const callerAuthUserId = req.auth?.userId ?? req.internalUserId
+  if (!callerAuthUserId) throw new HttpError(401, 'UNAUTHORIZED', 'Authenticated user required')
+  const verified = await verifyScannedOutletQr(req.body.token)
+  res.setHeader('Cache-Control', 'no-store')
+  return res.json({ success: true, message: 'Success', data: verified })
 }
 export async function createMerchantApiKey(req: RequestWithContext, res: Response) {
   const merchant = await findMerchantById(String(req.params.id))

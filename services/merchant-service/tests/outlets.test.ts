@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import request from 'supertest'
 import app from '../src/app'
 import { prisma } from '../src/config/prisma'
-import { verifyOutletQr } from '../src/services/qr.service'
+import { signOutletQr, verifyOutletQr, verifyOutletQrWithStatus } from '../src/services/qr.service'
 
 const ownerId = '10000000-0000-4000-8000-000000000001'
 const otherOwner = '10000000-0000-4000-8000-000000000002'
@@ -107,4 +107,68 @@ test('outlet codes reject characters that would break the canonical QR form', as
   stub(prisma.merchant, 'findFirst', async () => merchant())
   for (const code of ['has|pipe', 'has space', ''])
     await request(app).post('/api/merchants/' + merchantId + '/outlets').set(auth()).send({ name: 'x', code }).expect(400)
+})
+
+test('C08 customer can verify valid approved outlet QR without owner permission and gets MERCHANT payment destination', async () => {
+  const issuedAt = Date.now()
+  const { token } = signOutletQr({ version: 1, merchantId, outletId, outletCode: 'Q1-COUNTER', issuedAt })
+  stub(prisma.merchant, 'findFirst', async (args: any) => {
+    assert.equal(args.where.id, merchantId)
+    return merchant({ status: 'APPROVED' })
+  })
+  stub(prisma.outlet, 'findFirst', async (args: any) => {
+    assert.equal(args.where.id, outletId)
+    assert.equal(args.where.merchantId, merchantId)
+    return { id: outletId, merchantId, name: 'Quan 1', code: 'Q1-COUNTER' }
+  })
+
+  // Customer (otherOwner, NOT merchant owner) verifies scanned QR successfully
+  const res = await request(app).post('/api/merchants/qr/verify')
+    .set(auth(otherOwner)).send({ token }).expect(200)
+  assert.equal(res.headers['cache-control'], 'no-store')
+  assert.deepEqual(res.body.data, {
+    verified: true,
+    merchantId,
+    merchantOwnerAuthUserId: ownerId,
+    businessName: 'Shop',
+    merchantStatus: 'APPROVED',
+    outletId,
+    outletCode: 'Q1-COUNTER',
+    outletName: 'Quan 1',
+    issuedAt,
+    expiresAt: null,
+    paymentDestination: {
+      destinationUserId: merchantId,
+      destinationOwnerType: 'MERCHANT'
+    }
+  })
+})
+
+test('C08 verify rejects tampered signature, malformed token, unapproved merchant, and mismatched outlet', async () => {
+  const { token } = signOutletQr({ version: 1, merchantId, outletId, outletCode: 'Q1-COUNTER', issuedAt: Date.now() })
+  const [body, sig] = token.split('.')
+  const tampered = Buffer.from(Buffer.from(body, 'base64url').toString('utf8').replace('Q1-COUNTER', 'Q1-OTHER'), 'utf8').toString('base64url')
+
+  await request(app).post('/api/merchants/qr/verify').set(auth(otherOwner)).send({ token: tampered + '.' + sig }).expect(400)
+  await request(app).post('/api/merchants/qr/verify').set(auth(otherOwner)).send({ token: 'not-a-token' }).expect(400)
+  await request(app).post('/api/merchants/qr/verify').send({ token }).expect(401)
+
+  stub(prisma.merchant, 'findFirst', async () => merchant({ status: 'REJECTED' }))
+  const rejectedRes = await request(app).post('/api/merchants/qr/verify').set(auth(otherOwner)).send({ token }).expect(409)
+  assert.equal(rejectedRes.body.error.code, 'MERCHANT_NOT_APPROVED')
+
+  stub(prisma.merchant, 'findFirst', async () => merchant({ status: 'APPROVED' }))
+  stub(prisma.outlet, 'findFirst', async () => ({ id: outletId, merchantId, name: 'Quan 1', code: 'DIFFERENT-CODE' }))
+  await request(app).post('/api/merchants/qr/verify').set(auth(otherOwner)).send({ token }).expect(404)
+})
+
+test('C08 verifyOutletQrWithStatus enforces optional TTL when configured', () => {
+  const issuedAt = 1_700_000_000_000
+  const { token } = signOutletQr({ version: 1, merchantId, outletId, outletCode: 'Q1-COUNTER', issuedAt })
+  const fresh = verifyOutletQrWithStatus(token, { ttlMs: 60_000, nowMs: issuedAt + 30_000 })
+  assert.equal(fresh.status, 'valid')
+  if (fresh.status === 'valid') assert.equal(fresh.expiresAt, issuedAt + 60_000)
+
+  const expired = verifyOutletQrWithStatus(token, { ttlMs: 60_000, nowMs: issuedAt + 60_001 })
+  assert.equal(expired.status, 'expired')
 })
