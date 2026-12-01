@@ -22,6 +22,11 @@ export const createOutletSchema = z.object({ params: idParams, body: z.object({
 }).strict() })
 export const listOutletsSchema = z.object({ params: idParams, query: pageQuery })
 export const getOutletQrSchema = z.object({ params: outletParams })
+export const resolveOutletQrSchema = z.object({
+  body: z.object({
+    token: z.string().trim().min(1, 'QR token is required').max(2048)
+  }).strict()
+})
 
 const apiKeyParams = z.object({ id: z.string().uuid(), keyId: z.string().uuid() })
 export const createApiKeySchema = z.object({ params: idParams })

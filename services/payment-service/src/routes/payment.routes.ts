@@ -19,6 +19,7 @@ router.use('/admin/topups', adminTopupRoutes);
 // Routes yêu cầu user đã đăng nhập (qua Gateway, ES256 verified)
 router.post('/p2p/quote',    requireGateway, attachRequestId, validate(schemas.p2pQuoteSchema), paymentController.p2pQuote);
 router.post('/p2p/checkout', requireGateway, attachRequestId, validate(schemas.p2pCheckoutSchema), paymentController.p2pCheckout);
+router.post('/merchant/checkout', requireGateway, attachRequestId, validate(schemas.merchantCheckoutSchema), paymentController.merchantCheckout);
 router.post('/checkout',     requireGateway, attachRequestId, validate(schemas.checkoutSchema), paymentController.checkout);
 router.post('/:id/cancel',   requireGateway, attachRequestId, validate(schemas.paramIdSchema), paymentController.cancel);
 router.get('/:id',           requireGateway, attachRequestId, validate(schemas.paramIdSchema), paymentController.getById);

@@ -51,6 +51,8 @@ model Payment {
   referenceId          String             @db.VarChar(255)
   destinationUserId    String?            @db.VarChar(50)
   destinationOwnerType String?            @default("USER") @db.VarChar(20)
+  merchantOutletId     String?            @db.VarChar(100)
+  merchantBusinessName String?            @db.VarChar(255)
   callbackTopic        String             @db.VarChar(100)
   idempotencyKey       String             @db.VarChar(255)
   requestHash          String             @db.VarChar(255)

@@ -2,7 +2,7 @@ import { prisma } from '../config/prisma'
 import { transaction } from '../utils/transaction'
 import { HttpError } from '../utils/errors'
 import { enqueue } from './merchant.service'
-import { QR_VERSION, signOutletQr } from './qr.service'
+import { QR_VERSION, signOutletQr, verifyOutletQr } from './qr.service'
 
 export async function createOutlet(merchantId: string, data: { name: string; code: string }) {
   return transaction(async tx => {
@@ -48,4 +48,48 @@ export async function getOutletQr(merchantId: string, outletId: string) {
     version: QR_VERSION, merchantId: merchant.id, outletId: outlet.id, outletCode: outlet.code,
     issuedAt, token, signature, algorithm: 'HMAC-SHA256'
   }
+}
+
+export interface ResolvedOutletQr {
+  merchantId: string
+  outletId: string
+  outletCode: string
+  businessName: string
+  outletName: string
+  active: boolean
+  ownerId?: string
+}
+
+export async function resolveOutletQr(
+  token: string,
+  includeOwnerId: boolean = false
+): Promise<ResolvedOutletQr> {
+  const payload = verifyOutletQr(token)
+  if (!payload) {
+    throw new HttpError(400, 'INVALID_QR', 'Invalid or tampered merchant QR code')
+  }
+
+  const merchant = await prisma.merchant.findFirst({
+    where: { id: payload.merchantId, deletedAt: null }
+  })
+  if (!merchant || merchant.status !== 'APPROVED') {
+    throw new HttpError(409, 'MERCHANT_NOT_ACTIVE', 'Merchant is not active or approved')
+  }
+
+  const outlet = await prisma.outlet.findFirst({
+    where: { id: payload.outletId, merchantId: merchant.id }
+  })
+  if (!outlet) {
+    throw new HttpError(404, 'OUTLET_NOT_FOUND', 'Outlet not found for merchant')
+  }
+
+  const base: ResolvedOutletQr = {
+    merchantId: merchant.id,
+    outletId: outlet.id,
+    outletCode: outlet.code,
+    businessName: merchant.businessName,
+    outletName: outlet.name,
+    active: true
+  }
+  return includeOwnerId ? { ...base, ownerId: merchant.ownerId } : base
 }
