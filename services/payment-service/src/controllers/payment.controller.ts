@@ -1,10 +1,14 @@
 import { DomainException } from '../utils/domain.exception';
 import { Request, Response } from 'express';
 import { PaymentService } from '../services/payment.service';
+import { MerchantPaymentService } from '../services/merchant-payment.service';
 import { WalletClient } from '../clients/wallet.client';
+import { MerchantClient } from '../clients/merchant.client';
 
 const walletClient = new WalletClient();
-const paymentService = new PaymentService(walletClient);
+const merchantClient = new MerchantClient();
+const paymentService = new PaymentService(walletClient, merchantClient);
+const merchantPaymentService = new MerchantPaymentService(walletClient, merchantClient);
 
 // req.auth được inject bởi requireGateway (ES256 verified) từ finvault-internal-auth.
 // Tất cả endpoint người dùng đều đi qua requireGateway → req.auth luôn tồn tại.
@@ -99,6 +103,22 @@ export const p2pCheckout = async (req: Request, res: Response) => {
         amount,
         idempotencyKey,
         note
+    });
+
+    res.status(201).json({ success: true, data: { ...payment, replayed } });
+};
+
+export const merchantCheckout = async (req: Request, res: Response) => {
+    const userId = req.auth!.userId;
+    const idempotencyKey = (req.headers['idempotency-key'] || req.headers['Idempotency-Key']) as string;
+    const { qrToken, amount, note } = req.body;
+
+    const { payment, replayed } = await merchantPaymentService.checkout({
+        userId,
+        qrToken,
+        amount,
+        note,
+        idempotencyKey,
     });
 
     res.status(201).json({ success: true, data: { ...payment, replayed } });

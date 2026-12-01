@@ -93,3 +93,28 @@ export const p2pCheckoutSchema = z.object({
     note: z.string().max(255).optional(),
   })
 });
+
+export const merchantCheckoutSchema = z.object({
+  headers: z.object({
+    'idempotency-key': z.string({
+      message: "Header 'Idempotency-Key' là bắt buộc"
+    }).trim().min(1, "Header 'Idempotency-Key' không được để trống").max(255)
+  }).passthrough(),
+  body: z.object({
+    qrToken: z.string({
+      message: "qrToken là bắt buộc"
+    }).trim().min(1, "qrToken không được để trống").max(2048),
+    amount: z.string({
+      message: "amount là bắt buộc và phải là chuỗi số nguyên dương VND"
+    })
+      .trim()
+      .refine((val) => {
+        if (!/^[1-9]\d{0,17}(?:\.00)?$/.test(val)) return false;
+        const intPart = val.endsWith('.00') ? val.slice(0, -3) : val;
+        return BigInt(intPart) > 0n;
+      }, {
+        message: "amount phải là chuỗi số nguyên dương VND (tối đa 18 chữ số nguyên, tùy chọn .00)"
+      }),
+    note: z.string().max(255).optional(),
+  }).strict(),
+});
