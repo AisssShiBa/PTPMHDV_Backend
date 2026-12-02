@@ -22,6 +22,11 @@ export const createOutletSchema = z.object({ params: idParams, body: z.object({
 }).strict() })
 export const listOutletsSchema = z.object({ params: idParams, query: pageQuery })
 export const getOutletQrSchema = z.object({ params: outletParams })
+export const verifyOutletQrSchema = z.object({
+  body: z.object({
+    token: z.string().trim().min(1).max(2048).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, 'Invalid QR token format')
+  }).strict()
+})
 export const resolveOutletQrSchema = z.object({
   body: z.object({
     token: z.string().trim().min(1, 'QR token is required').max(2048)

@@ -171,9 +171,10 @@ export class WalletClient {
 
   // Lấy số dư người dùng trước khi thực hiện giao dịch như:
   //  - Người dùng chuyển tiền cho một người khác.
-  async getBalance(userId: string) {
+  async getBalance(userId: string, ownerType?: 'USER' | 'MERCHANT' | 'SYSTEM') {
     try {
-      const response = await fetch(`${this.baseUrl}/api/wallets/${userId}/balance`, {
+      const query = ownerType && ownerType !== 'USER' ? `?ownerType=${encodeURIComponent(ownerType)}` : '';
+      const response = await fetch(`${this.baseUrl}/api/wallets/${userId}/balance${query}`, {
         method: 'GET',
         headers: {
           'x-internal-key': getInternalKey()

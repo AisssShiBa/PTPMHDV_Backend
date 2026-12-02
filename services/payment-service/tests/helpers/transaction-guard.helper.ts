@@ -73,8 +73,8 @@ export class GuardedWalletClient extends WalletClient {
     return super.topupCredit(userId, amount, referenceId);
   }
 
-  override async getBalance(userId: string) {
+  override async getBalance(userId: string, ownerType?: 'USER' | 'MERCHANT' | 'SYSTEM') {
     this.assertNotInTransaction('getBalance');
-    return super.getBalance(userId);
+    return super.getBalance(userId, ownerType);
   }
 }
