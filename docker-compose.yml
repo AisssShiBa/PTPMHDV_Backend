@@ -307,6 +307,7 @@ services:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD_URLENCODED:?run node scripts/init-secrets.cjs}@postgres:5432/payment_service
       - INTERNAL_KEY_FILE=/run/secrets/internal_key
       - WALLET_SERVICE_URL=http://wallet-service:3004
+      - MERCHANT_SERVICE_URL=http://merchant-service:3003
       - NOTIFICATION_SERVICE_URL=http://notification-service:3006
       - RABBITMQ_URL=${RABBITMQ_URL:-amqp://${RABBITMQ_USER}:${RABBITMQ_PASS}@rabbitmq:5672}
       - AUTH_TXN_PUBLIC_KEY_FILE=/run/secrets/auth_txn_public_key

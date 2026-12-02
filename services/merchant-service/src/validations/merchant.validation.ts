@@ -27,6 +27,11 @@ export const verifyOutletQrSchema = z.object({
     token: z.string().trim().min(1).max(2048).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, 'Invalid QR token format')
   }).strict()
 })
+export const resolveOutletQrSchema = z.object({
+  body: z.object({
+    token: z.string().trim().min(1, 'QR token is required').max(2048)
+  }).strict()
+})
 
 const apiKeyParams = z.object({ id: z.string().uuid(), keyId: z.string().uuid() })
 export const createApiKeySchema = z.object({ params: idParams })

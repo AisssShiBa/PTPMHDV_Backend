@@ -4,7 +4,7 @@ import { prisma } from '../config/prisma'
 import { requireAdmin, requireOwner } from '../utils/access'
 import { HttpError } from '../utils/errors'
 import { findMerchantById, register, changeStatus, updateProfile } from '../services/merchant.service'
-import { createOutlet, listOutlets, getOutletQr, verifyScannedOutletQr } from '../services/outlet.service'
+import { createOutlet, listOutlets, getOutletQr, verifyScannedOutletQr, resolveOutletQr } from '../services/outlet.service'
 import { issueApiKey, revokeApiKey } from '../services/merchant-api-key.service'
 
 export async function registerMerchant(req: RequestWithContext, res: Response) {
@@ -81,6 +81,11 @@ export async function verifyMerchantOutletQr(req: RequestWithContext, res: Respo
   const verified = await verifyScannedOutletQr(req.body.token)
   res.setHeader('Cache-Control', 'no-store')
   return res.json({ success: true, message: 'Success', data: verified })
+}
+export async function resolveMerchantOutletQr(req: RequestWithContext, res: Response) {
+  const resolved = await resolveOutletQr(req.body.token, Boolean(req.isInternalCall))
+  res.setHeader('Cache-Control', 'no-store')
+  return res.json({ success: true, message: 'Success', data: resolved })
 }
 export async function createMerchantApiKey(req: RequestWithContext, res: Response) {
   const merchant = await findMerchantById(String(req.params.id))

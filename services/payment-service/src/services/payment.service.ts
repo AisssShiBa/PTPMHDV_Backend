@@ -7,6 +7,7 @@ import { prisma } from '../utils/prisma';
 import { randomUUID } from 'crypto';
 import * as crypto from 'crypto';
 import { WalletClient } from '../clients/wallet.client';
+import { MerchantClient } from '../clients/merchant.client';
 import { drainOutbox } from '../jobs/outbox.job';
 
 export interface CheckoutDto {
@@ -27,11 +28,23 @@ function triggerOutboxDrain(): void {
 }
 
 export class PaymentService {
-  constructor(private walletClient: WalletClient = new WalletClient()) { }
+  constructor(
+    private walletClient: WalletClient = new WalletClient(),
+    private merchantClient: MerchantClient = new MerchantClient()
+  ) { }
 
   async checkout(dto: CheckoutDto) {
     const destUserId = dto.destinationUserId || (dto.type === PaymentType.WALLET_TRANSFER ? dto.referenceId : undefined);
     const destOwnerType = dto.destinationOwnerType || (destUserId ? 'USER' : undefined);
+
+    // K06: Đóng lỗ hổng — không cho phép client tự gửi destinationOwnerType = MERCHANT trên /checkout chung.
+    if (destOwnerType === 'MERCHANT') {
+      throw new DomainException(
+        403,
+        'MERCHANT_CHECKOUT_REQUIRED',
+        'Thanh toán cho cửa hàng bắt buộc sử dụng /api/payments/merchant/checkout kèm mã QR đã ký.'
+      );
+    }
 
     // Kiểm loại giao dịch
     if (dto.type === PaymentType.WALLET_TRANSFER) {
@@ -176,7 +189,11 @@ export class PaymentService {
   async confirm(id: string, requesterUserId: string, tokenPayload: TransactionTokenPayload) {
     const payment = await prisma.payment.findUnique({ where: { id } });
     if (!payment) throw new DomainException(404, 'NOT_FOUND', 'Payment not found');
-    if (payment.type === PaymentType.WALLET_TRANSFER && payment.status !== PaymentStatus.PROCESSING) {
+    if (
+      payment.type === PaymentType.WALLET_TRANSFER &&
+      payment.destinationOwnerType !== 'MERCHANT' &&
+      payment.status !== PaymentStatus.PROCESSING
+    ) {
       const result = await new P2pService(this.walletClient).confirm(id, requesterUserId, tokenPayload);
       triggerOutboxDrain();
       return result;
@@ -242,6 +259,50 @@ export class PaymentService {
       });
       triggerOutboxDrain();
       throw new DomainException(410, 'PAYMENT_EXPIRED', 'Hold has expired, please checkout again');
+    }
+
+    // 4b. K06/K16: Với giao dịch MERCHANT còn PENDING, kiểm tra lại merchant còn active NGOÀI transaction và TRƯỚC khi tiêu thụ jti.
+    if (payment.destinationOwnerType === 'MERCHANT' && payment.status === PaymentStatus.PENDING) {
+      if (!payment.destinationUserId) {
+        throw new DomainException(409, 'MERCHANT_NOT_ACTIVE', 'Thiếu thông tin cửa hàng trên giao dịch.');
+      }
+      // Lỗi mạng/5xx sẽ ném 503 MERCHANT_UNAVAILABLE ngay tại đây: không tiêu thụ token, không FAILED, không release hold.
+      const activeCheck = await this.merchantClient.checkMerchantActive(payment.destinationUserId);
+      if (!activeCheck.active) {
+        if (payment.holdId) {
+          await this.walletClient.releaseHold(payment.userId, payment.holdId);
+        }
+        await prisma.$transaction(async (tx) => {
+          const updated = await tx.payment.update({
+            where: { id },
+            data: {
+              status: PaymentStatus.FAILED,
+              failureCode: 'MERCHANT_NOT_ACTIVE',
+              failureReason: 'Merchant is not active or approved',
+              histories: {
+                create: {
+                  id: randomUUID(),
+                  fromStatus: payment.status,
+                  toStatus: PaymentStatus.FAILED,
+                  note: 'Merchant inactive during confirm; hold released',
+                },
+              },
+            },
+          });
+          await tx.outboxEvent.create({
+            data: {
+              id: randomUUID(),
+              aggregateId: id,
+              eventType: 'PAYMENT_FAILED',
+              topic: payment.callbackTopic,
+              payload: JSON.parse(JSON.stringify(updated)),
+              status: OutboxEventStatus.PENDING,
+            },
+          });
+        });
+        triggerOutboxDrain();
+        throw new DomainException(409, 'MERCHANT_NOT_ACTIVE', 'Cửa hàng hiện không hoạt động hoặc đã bị từ chối.');
+      }
     }
 
     // 5. PENDING -> PROCESSING và consume token chống replay
@@ -685,7 +746,7 @@ export class PaymentService {
   async refund(id: string, requesterId?: string, requesterRole?: string) {
     const refunded = await prisma.$transaction(async (tx) => {
       const rows: any[] = await tx.$queryRaw`
-        SELECT "id", "status", "amount", "userId", "holdId", "destinationUserId", "refundRequestedAt", "refundedAt"
+        SELECT "id", "status", "amount", "userId", "holdId", "destinationUserId", "destinationOwnerType", "refundRequestedAt", "refundedAt"
         FROM "Payment"
         WHERE "id" = ${id}::uuid
         FOR UPDATE
@@ -695,6 +756,15 @@ export class PaymentService {
         throw new DomainException(404, 'NOT_FOUND', 'Payment not found');
       }
       const payment = rows[0];
+
+      // K06: Chặn hoàn tiền cho giao dịch MERCHANT cho đến khi có thiết kế trích nguồn từ ví MERCHANT thay vì SETTLEMENT.
+      if (payment.destinationOwnerType === 'MERCHANT') {
+        throw new DomainException(
+          409,
+          'MERCHANT_REFUND_NOT_SUPPORTED',
+          'Hoàn tiền cho giao dịch thanh toán Merchant chưa được hỗ trợ.'
+        );
+      }
 
       if (payment.status === PaymentStatus.REFUNDING || payment.status === PaymentStatus.REFUNDED) {
         const current = await tx.payment.findUnique({ where: { id } });
