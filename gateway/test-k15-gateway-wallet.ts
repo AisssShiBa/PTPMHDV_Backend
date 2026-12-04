@@ -261,3 +261,21 @@ test('K15-3: Gateway proxy with mock Wallet forwards identity and strips forged 
     await closeServer(mockWalletServer);
   }
 });
+
+test('N03: unmatched WebSocket upgrade is destroyed immediately', async () => {
+  const appModule = await import('./src/app');
+  const socket = {
+    destroyed: false,
+    destroy() {
+      this.destroyed = true;
+    },
+  };
+
+  appModule.handleNotificationUpgrade(
+    { url: '/not-socket.io?probe=1' } as any,
+    socket as any,
+    Buffer.alloc(0)
+  );
+
+  assert.equal(socket.destroyed, true);
+});

@@ -1,5 +1,7 @@
 // D:\PTPMHDV\Backend\gateway\src\app.ts
 import express from 'express'
+import type { IncomingMessage } from 'node:http'
+import type { Socket } from 'node:net'
 import cors from 'cors'
 import helmet from 'helmet'
 import morgan from 'morgan'
@@ -95,6 +97,15 @@ export const notificationSocketProxy = createServiceProxy('/socket.io', env.serv
 app.use(notificationSocketProxy) // Proxy WebSocket sang notification-service
 app.use(createServiceProxy('/api/admin', env.services.admin))
 app.use(createServiceProxy('/api/utilities', env.services.utilities))
+
+export const handleNotificationUpgrade = (req: IncomingMessage, socket: Socket, head: Buffer) => {
+    const pathname = req.url?.split('?')[0] ?? ''
+    if (pathname === '/socket.io' || pathname.startsWith('/socket.io/')) {
+        notificationSocketProxy.upgrade(req, socket, head)
+        return
+    }
+    socket.destroy()
+}
 
 // 8. Bắt các Route không tồn tại (404)
 app.use((_req, res) => {
