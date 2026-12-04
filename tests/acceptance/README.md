@@ -441,3 +441,43 @@ giữ bằng chứng cục bộ. Muốn tái lập, chạy `fresh` tạo project
 quả này đóng phần chuẩn bị/verify seed H15/N20; chưa chứng minh thao tác điều
 chỉnh anomaly K17/N18/A8, toàn bộ UI hay VNPAY sandbox thật. Topup seed dùng
 IPN synthetic có chữ ký. Không quy đổi các kết quả này thành toàn bộ tuần 4 PASS.
+
+## N08/N09 — isolated live acceptance
+
+Run from the Backend root with Docker Desktop available:
+
+```powershell
+node tests/acceptance/n08-kyc-two-way.mjs
+node tests/acceptance/n09-broker-outage.mjs
+```
+
+Each runner calls `week2/runtime.mjs` to create a new Compose project, random
+ports, credentials and volumes. It starts the Gateway, user publisher and user
+registration consumer plus their dependencies, then removes only that project's
+containers, network and volumes. Pass `--keep` only when retaining the isolated
+stack for diagnosis. Temporary credentials and Compose logs stay under the
+ignored `.cache/acceptance-week2/<project>/` folder; sanitized results are
+written to Frontend `docs/evidence/N08/` or `N09/`.
+
+N08 uses synthetic accounts and generated PNG documents, promotes only the
+synthetic Admin account in that project's Auth database, and checks KYC status,
+notifications, Socket.IO, wallet limits and ledger invariants through the live
+Gateway. It does not use `scripts/create-admin.cjs`, a real ID document, the
+Admin browser UI or a mobile device.
+
+Latest Docker results: N08 exercised approval, rejection, resubmission, inbox
+and Socket.IO successfully, but is **FAIL** because `GET /wallets/me` continued
+to report KYC tier 0 and the old daily limit after the Wallet DB reached tier 1.
+The Gateway currently signs tier 0 into its token and Wallet trusts that claim;
+the business rule was not changed here. N09 is **PASS**: K=2 baseline and M=2
+while RabbitMQ was stopped; recovery delivered all four distinct outbox events,
+eight recipient notifications, and replay with the same eventId was deduplicated.
+Both isolated projects were cleaned up. See the Frontend N08/N09 evidence
+directories for the exact JSON and logs.
+
+N09 creates real P2P payments through the Gateway, stops RabbitMQ only in its
+isolated project, verifies pending Payment outbox rows, restarts the broker,
+checks both recipients' notification APIs and a Gateway-ticket Socket.IO client,
+then republishes one actual event envelope twice to verify inbox deduplication.
+Counts measure this four-event local scenario, not throughput or production
+availability.

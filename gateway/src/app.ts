@@ -1,5 +1,7 @@
 // D:\PTPMHDV\Backend\gateway\src\app.ts
 import express from 'express'
+import type { IncomingMessage } from 'node:http'
+import type { Socket } from 'node:net'
 import cors from 'cors'
 import helmet from 'helmet'
 import morgan from 'morgan'
@@ -91,9 +93,19 @@ app.use(createServiceProxy('/api/wallets', env.services.wallet))
 app.use(createServiceProxy('/api/payments', env.services.payment))
 app.use(createServiceProxy('/api/funding', env.services.payment)) // Nối luồng nạp/rút tiền tới payment-service
 app.use(createServiceProxy('/api/notifications', env.services.notification))
-app.use(createServiceProxy('/socket.io', env.services.notification, true)) // Proxy WebSocket sang notification-service
+export const notificationSocketProxy = createServiceProxy('/socket.io', env.services.notification, true)
+app.use(notificationSocketProxy) // Proxy WebSocket sang notification-service
 app.use(createServiceProxy('/api/admin', env.services.admin))
 app.use(createServiceProxy('/api/utilities', env.services.utilities))
+
+export const handleNotificationUpgrade = (req: IncomingMessage, socket: Socket, head: Buffer) => {
+    const pathname = req.url?.split('?')[0] ?? ''
+    if (pathname === '/socket.io' || pathname.startsWith('/socket.io/')) {
+        notificationSocketProxy.upgrade(req, socket, head)
+        return
+    }
+    socket.destroy()
+}
 
 // 8. Bắt các Route không tồn tại (404)
 app.use((_req, res) => {
