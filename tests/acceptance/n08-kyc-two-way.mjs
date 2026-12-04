@@ -34,6 +34,13 @@ function kycNotifications(ctx, userId) {
   return JSON.parse(result)
 }
 
+function tokenClaims(accessToken) {
+  const payload = accessToken.split('.')[1]
+  assert.ok(payload, 'Access token must contain a JWT payload')
+  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+  return { sub: claims.sub ?? claims.userId, kycTier: claims.kycTier ?? null }
+}
+
 async function adminKycRecord(ctx, admin, user, status = 'PENDING') {
   const result = await call(ctx,
     '/admin/kyc?status=' + status + '&search=' + encodeURIComponent(user.email),
@@ -103,20 +110,53 @@ async function main() {
     }, 'Approval and tier notifications did not reach Notification DB', 60000)
     await until(() => walletSnapshot(ctx, approvedUser.id).kycTier === 1,
       'Wallet did not consume the KYC tier event', 60000)
-    const refreshedSession = await call(ctx, '/auth/signin', {
+    const oldAccessToken = approvedUser.token
+    const oldWalletApi = (await call(ctx, '/wallets/me', { token: oldAccessToken })).data
+
+    const mobileLogin = await call(ctx, '/auth/signin', {
       method: 'POST',
-      body: { username: approvedUser.username, password: approvedUser.password }
+      body: { username: approvedUser.username, password: approvedUser.password },
+      headers: { 'x-client-platform': 'mobile' }
     })
+    assert.equal(typeof mobileLogin.data?.refreshToken, 'string')
+    const refreshToken = mobileLogin.data.refreshToken
+
+    const refreshedSession = await call(ctx, '/auth/refresh', {
+      method: 'POST',
+      body: { platform: 'mobile', refreshToken },
+      headers: { 'x-client-platform': 'mobile' }
+    })
+    assert.equal(typeof refreshedSession.data?.refreshToken, 'string')
     approvedUser.token = refreshedSession.data.accessToken
+    const refreshedWalletApi = (await call(ctx, '/wallets/me', { token: approvedUser.token })).data
+    const refreshedClaims = tokenClaims(approvedUser.token)
+
+    const reloginSession = await call(ctx, '/auth/signin', {
+      method: 'POST',
+      body: { username: approvedUser.username, password: approvedUser.password },
+      headers: { 'x-client-platform': 'mobile' }
+    })
+    assert.equal(typeof reloginSession.data?.refreshToken, 'string')
+    approvedUser.token = reloginSession.data.accessToken
+    const reloginWalletApi = (await call(ctx, '/wallets/me', { token: approvedUser.token })).data
+    const reloginClaims = tokenClaims(approvedUser.token)
+
     const approvedMobile = (await call(ctx, '/users/me/kyc', { token: approvedUser.token })).data
     assert.equal(approvedMobile.kycStatus, 'APPROVED')
     assert.equal(approvedMobile.kycTier, 1)
-    const approvedWalletApi = (await call(ctx, '/wallets/me', { token: approvedUser.token })).data
-    if (approvedWalletApi.kycTier !== 1) {
-      gaps.push(`Wallet API reports KYC tier ${approvedWalletApi.kycTier} after the isolated Wallet DB reached tier 1`)
+    if (oldWalletApi.kycTier !== 1) {
+      gaps.push(`Wallet API reports KYC tier ${oldWalletApi.kycTier} with the old access token after the isolated Wallet DB reached tier 1`)
     }
-    if (approvedWalletApi.dailyLimit === approvedWalletApiBefore.dailyLimit) {
-      gaps.push('Wallet API daily limit did not change after approval')
+    if (refreshedWalletApi.kycTier !== 1) {
+      gaps.push(`Wallet API reports KYC tier ${refreshedWalletApi.kycTier} after refresh after the isolated Wallet DB reached tier 1`)
+    }
+    if (reloginWalletApi.kycTier !== 1) {
+      gaps.push(`Wallet API reports KYC tier ${reloginWalletApi.kycTier} after login again after the isolated Wallet DB reached tier 1`)
+    }
+    if (oldWalletApi.dailyLimit === approvedWalletApiBefore.dailyLimit ||
+        refreshedWalletApi.dailyLimit === approvedWalletApiBefore.dailyLimit ||
+        reloginWalletApi.dailyLimit === approvedWalletApiBefore.dailyLimit) {
+      gaps.push('Wallet API daily limit remained unchanged in at least one approval session state')
     }
     const approvedInbox = (await call(ctx, '/notifications/me?limit=50', { token: approvedUser.token })).data.notifications
     const approvedTypes = approvedInbox.map(item => item.type)
@@ -145,9 +185,13 @@ async function main() {
       notificationTypes: approvedEvents.map(item => item.type),
       socketTypes: approvedSocket.events.map(item => item.type),
       walletBefore: { kycTier: approvedWalletApiBefore.kycTier, dailyLimit: approvedWalletApiBefore.dailyLimit, monthlyLimit: approvedWalletApiBefore.monthlyLimit },
-      walletAfter: { kycTier: approvedWalletApi.kycTier, dailyLimit: approvedWalletApi.dailyLimit, monthlyLimit: approvedWalletApi.monthlyLimit },
-      walletApiMatchesApprovedTier: approvedWalletApi.kycTier === 1,
-      walletApiDailyLimitChanged: approvedWalletApi.dailyLimit !== approvedWalletApiBefore.dailyLimit,
+      walletOldToken: { kycTier: oldWalletApi.kycTier, dailyLimit: oldWalletApi.dailyLimit, monthlyLimit: oldWalletApi.monthlyLimit, jwtClaims: tokenClaims(oldAccessToken) },
+      walletAfterRefresh: { kycTier: refreshedWalletApi.kycTier, dailyLimit: refreshedWalletApi.dailyLimit, monthlyLimit: refreshedWalletApi.monthlyLimit, jwtClaims: refreshedClaims },
+      walletAfterLoginAgain: { kycTier: reloginWalletApi.kycTier, dailyLimit: reloginWalletApi.dailyLimit, monthlyLimit: reloginWalletApi.monthlyLimit, jwtClaims: reloginClaims },
+      walletApiMatchesApprovedTier: oldWalletApi.kycTier === 1 && refreshedWalletApi.kycTier === 1 && reloginWalletApi.kycTier === 1,
+      walletApiDailyLimitChanged: oldWalletApi.dailyLimit !== approvedWalletApiBefore.dailyLimit &&
+        refreshedWalletApi.dailyLimit !== approvedWalletApiBefore.dailyLimit &&
+        reloginWalletApi.dailyLimit !== approvedWalletApiBefore.dailyLimit,
       ledgerBefore: approvedWalletBefore,
       ledgerAfter: approvedWalletAfter
     }
