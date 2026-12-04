@@ -35,6 +35,9 @@ export class WalletAdminService {
     return result;
   }
 
+  // Thực hiện chuyển trạng thái (status) dựa theo userId đã truyền vào:
+  //  - Nếu LOCKED -> ACTIVE.
+  //  - Nếu ACTIVE -> LOCKED 
   async setLock(userId: string, locked: boolean, ownerType: OwnerType = OwnerType.USER) {
     const status = locked ? WalletStatus.LOCKED : WalletStatus.ACTIVE;
     const wallet = await prisma.wallet.findFirst({ where: { userId, ownerType } });

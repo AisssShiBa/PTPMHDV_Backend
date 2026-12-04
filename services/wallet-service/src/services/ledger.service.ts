@@ -117,11 +117,14 @@ export class LedgerService {
     return result;
   }
 
+  // Chạy để cộng tiền.
   async credit(userId: string, dto: CreditDto, ownerType: OwnerType = OwnerType.USER) {
+    // Chuẩn bị tham số.
     const transferType = dto.transferType ?? TransferType.TOPUP;
     const systemCode = dto.systemCode ?? this.getSystemWalletCode(transferType);
     const amount = money(dto.amount);
-
+    
+    // Chạy trọn vẹn trong một Database Transaction để đảm bảo nguyên tử. 
     const result = await prisma.$transaction(async (tx) => {
       const ids = await this.getWalletIds(tx, [
         { userId, ownerType },
@@ -139,17 +142,21 @@ export class LedgerService {
         transferType,
       });
     });
+    // Đẩy sự kiện sau khi commit.
     void drainOutbox().catch(error => {
       console.error("[Wallet Outbox] Post-commit drain failed", error instanceof Error ? error.message : "unknown error");
     });
     return result;
   }
 
+  // Chạy để trừ tiền.
   async debit(userId: string, dto: DebitDto, ownerType: OwnerType = OwnerType.USER) {
+    // Chuẩn bị tham số.
     const transferType = dto.transferType ?? TransferType.PAYMENT;
     const systemCode = dto.systemCode ?? this.getSystemWalletCode(transferType);
     const amount = money(dto.amount);
 
+    // Chạy trọn vẹn trong một Database Transaction để đảm bảo nguyên tử. 
     const result = await prisma.$transaction(async (tx) => {
       const ids = await this.getWalletIds(tx, [
         { userId, ownerType },
@@ -167,6 +174,7 @@ export class LedgerService {
         transferType,
       });
     });
+    // Đẩy sự kiện sau khi commit.
     void drainOutbox().catch(error => {
       console.error("[Wallet Outbox] Post-commit drain failed", error instanceof Error ? error.message : "unknown error");
     });

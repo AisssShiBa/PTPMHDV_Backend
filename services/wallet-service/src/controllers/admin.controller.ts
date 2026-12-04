@@ -11,6 +11,7 @@ const ledgerService = new LedgerService();
 const walletAdminService = new WalletAdminService(ledgerService);
 const reconciliationService = new ReconciliationService();
 
+// Khoá người dùng theo userId.
 export const lock = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
@@ -18,8 +19,15 @@ export const lock = async (req: Request, res: Response) => {
   res.json({ success: true, data: walletView(wallet) });
 };
 
+// Mở khóa người dùng theo userId.
+// - Về thực chất autherId chiếu đến wallet.userId đối với ví USER/
+// - Đối với ví merchant thì wallet.userId sẽ lấy trường id của bảng merchant tại service MERCHANT, đồng thời authUserID hiện tại sẽ trỏ đến ownerId
 export const unlock = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
+  // Hệ thống sẽ có 3 loại ví USER, MERCHANT, SYSTEM:
+  //  - Không truyền ownerType hoặc type = USER -> Hệ thống sẽ khóa ví cá nhân.
+  //  - type = MERCHANT -> Hệ thống khóa ví merchant, ví User (Cá nhân) sẽ không bị ảnh hưởng.
+  //  - type = SYSTEM -> vì ví hệ thống không có userId nên sẽ không khớp và trả 404.
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
   const wallet = await walletAdminService.setLock(userId, false, ownerType);
   res.json({ success: true, data: walletView(wallet) });

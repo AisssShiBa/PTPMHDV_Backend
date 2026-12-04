@@ -67,6 +67,9 @@ export class WalletService {
     return wallet;
   }
 
+  // Dùng để lấy danh sách lịch sử giao dịhc (số cái LedgerEntry) của một ví theo tiêu chí:
+  //  - Theo khoảng thời gian.
+  //  - Phân trang theo số trang (page/limit).
   async getHistory(userId: string, query: HistoryQueryDto) {
     const ownerType = query.ownerType ?? OwnerType.USER;
     const wallet = await prisma.wallet.findFirst({ where: { userId, ownerType } });
