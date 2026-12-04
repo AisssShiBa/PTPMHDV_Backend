@@ -77,10 +77,10 @@ export const p2pQuote = async (req: Request, res: Response) => {
     // Không lấy từ body để chống giả mạo.
     const senderId = req.auth!.userId;
 
-    const { destinationUserId, amount } = req.body;
+    const { destinationUserId, destinationOwnerType, amount } = req.body;
 
     // Kiểm tính hợp lệ và lấy thông tin báo giá
-    const result = await paymentService.p2pQuote(senderId, destinationUserId, String(amount));
+    const result = await paymentService.p2pQuote(senderId, destinationUserId, String(amount), destinationOwnerType);
     
     res.json({ success: true, data: result });
 };

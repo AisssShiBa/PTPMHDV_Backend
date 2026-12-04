@@ -43,6 +43,7 @@ export const paginationSchema = z.object({
 export const p2pQuoteSchema = z.object({
   body: z.object({
     destinationUserId: z.string({ message: "destinationUserId là bắt buộc" }).uuid({ message: "destinationUserId phải là UUID hợp lệ" }),
+    destinationOwnerType: z.enum(['USER', 'MERCHANT', 'SYSTEM']).optional().default('USER'),
     amount: z.union([
       z.string({ message: "amount là bắt buộc" })
         .refine((val) => !isNaN(Number(val)) && isFinite(Number(val)) && Number(val) > 0, {
