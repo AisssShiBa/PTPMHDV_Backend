@@ -75,6 +75,19 @@ test('K18: GET /api/wallets/me trả về đúng dailyLimit, dailyUsed, monthlyL
     assert.equal(json2.data.monthlyUsed, '150000.00');
     assert.equal(json2.data.dailyLimit, '500000.00');
     assert.equal(json2.data.monthlyLimit, '2000000.00');
+
+    // A KYC event updates the wallet without changing the account's session.
+    await prisma.wallet.update({ where: { id: wallet.id }, data: { kycTier: 1 } });
+    const upgraded = await fetch(`${baseUrl}/api/wallets/me`, {
+      headers: { 'x-gateway-token': token },
+    });
+    assert.equal(upgraded.status, 200);
+    const upgradedWallet = (await upgraded.json()).data;
+    assert.equal(upgradedWallet.kycTier, 1);
+    assert.equal(upgradedWallet.dailyLimit, '20000000.00');
+    assert.equal(upgradedWallet.monthlyLimit, '100000000.00');
+    assert.equal(upgradedWallet.dailyUsed, '150000.00');
+    assert.equal(upgradedWallet.monthlyUsed, '150000.00');
   } finally {
     server.close();
   }
