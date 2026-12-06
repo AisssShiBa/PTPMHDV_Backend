@@ -37,8 +37,8 @@ export const getMe = async (req: Request, res: Response) => {
   try {
     // Lấy thông tin ví.
     const wallet = await walletService.getBalance(auth.userId, OwnerType.USER);
-    // Lấy cấp KYC và hạn mức ngày/tháng.
-    const kycTier = typeof auth.kycTier === 'number' ? auth.kycTier : (wallet.kycTier ?? 0);
+    // Use the persisted wallet tier so KYC changes apply to existing sessions.
+    const { kycTier } = wallet;
     const limitInfo = await limitService.getUsageAndLimits(auth.userId, kycTier);
 
     return res.json({
