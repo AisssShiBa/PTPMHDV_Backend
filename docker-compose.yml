@@ -159,6 +159,7 @@ services:
       INTERNAL_KEY_FILE: /run/secrets/internal_key
       GATEWAY_PUBLIC_KEY_FILE: /run/secrets/gateway_public_key
       MERCHANT_QR_SECRET_FILE: /run/secrets/merchant_qr_secret
+      WALLET_SERVICE_URL: http://wallet-service:3004
       RABBITMQ_URL: ${RABBITMQ_URL:?run node scripts/init-secrets.cjs}
       EVENT_EXCHANGE: finvault.events
     command: ["sh", "-c", "for attempt in $(seq 1 30); do npx prisma migrate deploy && exit 0; sleep 2; done; exit 1"]
