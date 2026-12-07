@@ -316,7 +316,8 @@ let cachedAccounts = null;
  * Generate authenticated JWT for test execution using the deployment ACCESS_TOKEN_SECRET
  */
 export function createJwtToken(userId, role = 'USER') {
-  const secretPath = resolve(root, 'secrets/access_token_secret.txt');
+  const runSecretPath = resolve(runDirectory, 'secrets/access_token_secret.txt');
+  const secretPath = existsSync(runSecretPath) ? runSecretPath : resolve(root, 'secrets/access_token_secret.txt');
   const secret = existsSync(secretPath) ? readFileSync(secretPath, 'utf8').trim() : 'access_secret_finvault_local_development_only';
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const payload = Buffer.from(JSON.stringify({

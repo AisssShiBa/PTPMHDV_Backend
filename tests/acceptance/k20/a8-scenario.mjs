@@ -22,7 +22,6 @@
  */
 
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import {
   createK20Logger,
   resetToSeed,
@@ -191,7 +190,7 @@ export async function runA8() {
     }
 
     // 4.5. Điều chỉnh hợp lệ lần đầu (replayed = false)
-    const validRefId = `k20-a8-adj-${randomUUID()}`;
+    const validRefId = `adjust-anomaly-${anomalyId}`;
     const validReason = 'Dieu chinh lech so du theo bien ban kiem toan k20';
     logger.info(`4.5: Gửi điều chỉnh hợp lệ: direction=DEBIT, amount=50000, referenceId=${validRefId}`);
 
