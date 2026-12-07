@@ -38,6 +38,7 @@ router.get('/:id/outlets', validate(schema.listOutletsSchema), controller.getMer
 router.get('/:id/outlets/:outletId/qr', validate(schema.getOutletQrSchema), controller.getMerchantOutletQr)
 router.post('/:id/api-keys', validate(schema.createApiKeySchema), controller.createMerchantApiKey)
 router.delete('/:id/api-keys/:keyId', validate(schema.revokeApiKeySchema), controller.revokeMerchantApiKey)
+router.get('/:id/wallet', validate(idSchema), controller.getMerchantWallet)
 router.get('/:id/active', validate(idSchema), controller.checkMerchantActive)
 router.get('/:id', validate(idSchema), controller.getMerchantById)
 router.put('/:id', validate(schema.updateMerchantSchema), controller.updateMerchant)

@@ -6,6 +6,7 @@ import { HttpError } from '../utils/errors'
 import { findMerchantById, register, changeStatus, updateProfile } from '../services/merchant.service'
 import { createOutlet, listOutlets, getOutletQr, verifyScannedOutletQr, resolveOutletQr } from '../services/outlet.service'
 import { issueApiKey, revokeApiKey } from '../services/merchant-api-key.service'
+import { getMerchantWalletBalance } from '../services/merchant-wallet.service'
 
 export async function registerMerchant(req: RequestWithContext, res: Response) {
   const callerAuthUserId = req.auth?.userId ?? req.internalUserId
@@ -100,6 +101,14 @@ export async function revokeMerchantApiKey(req: RequestWithContext, res: Respons
   requireOwner(req, merchant.ownerId)
   const key = await revokeApiKey(merchant.id, String(req.params.keyId))
   return res.json({ success: true, message: 'Success', data: key })
+}
+export async function getMerchantWallet(req: RequestWithContext, res: Response) {
+  const merchant = await findMerchantById(String(req.params.id))
+  requireOwner(req, merchant.ownerId)
+  if (merchant.status !== 'APPROVED') throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
+  const wallet = await getMerchantWalletBalance(merchant.id, req.requestId)
+  res.setHeader('Cache-Control', 'no-store')
+  return res.json({ success: true, message: 'Success', data: wallet })
 }
 export async function getMerchants(req: RequestWithContext, res: Response) {
   requireAdmin(req)
