@@ -188,6 +188,7 @@ export class LedgerService {
     return wallets[ids[0]];
   }
 
+  // Tìm, khóa dòng và đọc ra một ví cụ thể trong phạm vi một Database Transaction.
   async findWalletTx(tx: Prisma.TransactionClient, userId: string, ownerType: OwnerType): Promise<Wallet> {
     const ids = await this.getWalletIds(tx, [{ userId, ownerType }]);
     const wallets = await this.lockAndFetchWalletsTx(tx, ids);

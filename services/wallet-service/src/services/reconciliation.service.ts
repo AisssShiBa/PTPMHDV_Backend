@@ -116,6 +116,7 @@ export interface AdjustAnomalyInput {
   referenceId?: string;
 }
 
+// Điều phối chạy toàn bộ quy trình đối soát và lưu báo cáo vào Database.
 export class ReconciliationService {
   async runReconciliation(modeOrIsFull: 'quick' | 'full' | boolean = 'quick'): Promise<ReportView> {
     const isFull =
@@ -127,27 +128,27 @@ export class ReconciliationService {
     console.log(`[Reconciliation] Starting reconciliation process. mode=${modeStr}`);
     const anomalies: any[] = [];
 
-    // 1. Check Negative Balances
+    // 1. Kiểm tra ví có số dư âm (trừ ví SYSTEM)
     const negativeBalances = await this.checkNegativeBalances();
     anomalies.push(...negativeBalances);
 
-    // 2. Check Balance Drift
+    // 2. Kiểm tra lệch số dư giữa Wallet.Balance và LedgerEntry.
     if (isFull) {
-      const fullDrift = await this.checkBalanceDriftFull();
+      const fullDrift = await this.checkBalanceDriftFull(); // Cộng toàn bộ lịch sử số cái.
       anomalies.push(...fullDrift);
     } else {
-      const quickDrift = await this.checkBalanceDriftQuick();
+      const quickDrift = await this.checkBalanceDriftQuick(); // Chỉ so với dòng sổ cái mới nhất.
       anomalies.push(...quickDrift);
     }
 
-    // 3. Check Transaction Integrity
+    // 3. Kiểm tra từng transactionID có cân bằng CREDIT == DEBIT Không.
     const unbalancedTxs = await this.checkTransactionIntegrity();
     anomalies.push(...unbalancedTxs);
 
-    // 4. Check System Conservation
+    // 4. Kiểm tra bảo toàn tổng số dư & tổng hợp kết quả.
     const systemConservation = await this.checkSystemConservation();
 
-    // 5. Calculate Summary & Save Report
+    // 5. Tính toán tổng hợp & lưu báo cáo
     const totalWallets = await prisma.wallet.count();
     const isBalanced = systemConservation.isBalanced && anomalies.length === 0;
 
@@ -297,11 +298,16 @@ export class ReconciliationService {
     return formatReport(report);
   }
 
+  // Sủa lỗi lệch số dư (BALANCE_DRIFT) do đối soát phát hiện:
+  // 1. Tính a=lại số dư đúng từ sổ cái Ledger.
+  // 2. Đồng bọo trực tiếp Wallet.balance về đúng số dư đó.
+  // 3. Đánh dấu anomaly là RESOLVED.
   async adjustAnomaly(
     anomalyIdStr: string,
     bodyOrReason: string | AdjustAnomalyInput,
     adminId: string
   ) {
+    // Khối 1: Validate & chuẩn hóa đầu vào.
     const input: AdjustAnomalyInput =
       typeof bodyOrReason === 'string' ? { reason: bodyOrReason } : bodyOrReason || {};
 
@@ -427,6 +433,7 @@ export class ReconciliationService {
       })
     );
 
+    // Khối 2: Xử lý trong transaction
     try {
       const result = await prisma.$transaction(
         async tx => {
@@ -621,6 +628,7 @@ export class ReconciliationService {
         { timeout: 15000, maxWait: 10000 }
       );
 
+      // Khối 3: Ghi log kết quả.
       console.log(
         JSON.stringify({
           event: 'ANOMALY_ADJUST_SUCCESS',
@@ -635,6 +643,7 @@ export class ReconciliationService {
 
       return result;
     } catch (err: any) {
+      // Khối 4: Bắt lỗi
       if (err instanceof DomainException) {
         console.error(
           JSON.stringify({
@@ -660,6 +669,7 @@ export class ReconciliationService {
     }
   }
 
+  // Kiểm tra toàn hệ thống ví nào âm trừ ví SYSTEM.
   private async checkNegativeBalances() {
     const result: any[] = await prisma.$queryRaw`
       SELECT id as "walletId", balance
@@ -682,8 +692,12 @@ export class ReconciliationService {
     });
   }
 
+  // Đối soát nhanh nhằm phát hiện các ví có Wallet.balance bị lệch so với balanceAfter của dòng sổ cái mới nhất.
   private async checkBalanceDriftQuick() {
-    // Quick check compares the latest ledger entry balanceAfter against the current wallet balance
+    // - Dùng ROW_NUMBER() đánh số thứ tự các dòng lịch sử trong từng ví, sắp xếp theo createdAt và id - dùng thêm
+    // id để phá hòa nếu 2 dòng có cùng timestamp.
+    // - Dòng có rn = 1 chính là bút toán gần nhất của ví đó.
+    // SELCET ... so sánh với bản Wallet.
     const result: any[] = await prisma.$queryRaw`
       WITH LatestLedger AS (
         SELECT "walletId", "balanceAfter",
@@ -715,8 +729,11 @@ export class ReconciliationService {
     });
   }
 
+  // Đối soát toàn diện phát hiện các ví có số dư lưu trong bảng Wallet
+  // bị lệch so với tổng lịch sử giao dịch trong số cái LedgerEntry.
   private async checkBalanceDriftFull() {
-    // Full check sums all DEBIT/CREDIT transactions for each wallet
+    // Quét toàn bộ bảng LedgerEntry, gom theo từng walletID và tính lại số dư thực sự(CREDIT thì cộng +amount, DEBIT thì trừ -amount)
+    // So sánh với bảng Wallet kiểm tra những ví chưa có giao dịch nào trong LedgerEntry.
     const result: any[] = await prisma.$queryRaw`
       WITH CalculatedBalance AS (
         SELECT "walletId",
@@ -749,8 +766,9 @@ export class ReconciliationService {
     });
   }
 
+  // Kiểm tra tính toán vẹn bút toán kép (Double-Entry) của từng giao dịch
+  //    ∑CREDIT−∑DEBIT=0
   private async checkTransactionIntegrity() {
-    // Checks if the sum of CREDIT amounts equals the sum of DEBIT amounts for each transactionId
     const result: any[] = await prisma.$queryRaw`
       SELECT "transactionId",
              SUM(CASE WHEN direction = 'CREDIT' THEN amount ELSE -amount END) as diff

@@ -111,6 +111,10 @@ export class WalletService {
     const limit = query.limit ?? 20;
 
     const where: any = {};
+    // Tạo thêm điều kiện lọc:
+    //  - Lọc theo userID.
+    //  - Lọc theo loại chủ.
+    //  - Lọc theo trạng thái lock hoặc unlock.
     if (query.userId) where.userId = query.userId;
     if (query.ownerType) where.ownerType = query.ownerType;
     if (query.status) where.status = query.status;
