@@ -109,6 +109,7 @@ async function connectBackground(): Promise<void> {
   }
 }
 
+// Gửi qua channel.
 function publishOnChannel(
   ch: ConfirmChannel,
   routingKey: string,
@@ -149,6 +150,7 @@ export async function publish(
   payload: Record<string, unknown>,
   opts: PublishOptions = {},
 ): Promise<boolean> {
+  // Kiểm tra cấu hình RabbitMQ_URL.
   const url = getRabbitUrl();
 
   if (!url) {
@@ -159,17 +161,20 @@ export async function publish(
     return false;
   }
 
+  // Kiểm tra trạng thái kết nối.
   if (!channel || !exchangeAsserted) {
     void connectBackground();
     return false;
   }
 
+  // Đóng gói dữ liệu và gửi message qua channel.
   try {
     const content = Buffer.from(JSON.stringify(payload));
     const messageId = opts.messageId ?? `wallet-${Date.now()}`;
     await publishOnChannel(channel, routingKey, content, messageId);
     return true;
   } catch (err: unknown) {
+    // Xư lý lỗi.
     const message = err instanceof Error ? err.message : String(err);
     console.error('[RabbitMQ:wallet] Publish failed:', message);
     channel = null;
