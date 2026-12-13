@@ -71,6 +71,7 @@ export class CashOutService {
     private readonly store: typeof prisma = prisma,
   ) {}
 
+  // Tạo yêu cầu rút tiền mới ở trạng thái REQUESTED/IDLE.
   async create(input: CreateCashOutInput) {
     const amount = new Prisma.Decimal(input.amount);
     // decimal.js counts +0 as "positive", so zero needs its own check.
@@ -78,6 +79,8 @@ export class CashOutService {
       throw new DomainException(400, 'INVALID_AMOUNT', 'Amount must be a positive whole VND value');
     }
     const destination = input.destination?.trim() || null;
+    // hash lại dữ liệu kèm số tiền.
+    // tránh người dùng gọi idempotencyKey cũng nhưng lại đổi số tiền khác.
     const hash = requestHash(amount, destination);
     const id = randomUUID();
 
@@ -110,6 +113,7 @@ export class CashOutService {
     }
   }
 
+  // Xác thực quyền rút tiền bằng Transaction Token
   async confirm(id: string, userId: string, token: TransactionTokenPayload) {
     await this.store.$transaction(async (tx) => {
       const cashOut = await this.locked(tx, id);
@@ -117,16 +121,18 @@ export class CashOutService {
           !cashOut.amount.equals(token.amount)) {
         throw new DomainException(403, 'TXN_TOKEN_MISMATCH', 'Token does not authorize this cash-out');
       }
-      // One jti is valid exactly once across Payment and CashOut, so the replay
-      // check must run before any state is written.
+      // Một jti chỉ có hiệu lực đúng một lần trên cả hai luồng Payment và 
+      // CashOu, vì vây bước kiểm tra dùng lại phải chạy trước khi ghi bất 
+      // kỳ trạng thái nào xuống database.
       if (await tx.usedTransactionToken.findUnique({ where: { jti: token.jti } })) {
         throw new DomainException(409, 'TXN_TOKEN_REUSED', 'Transaction token already used');
       }
       if (cashOut.status !== 'REQUESTED' || cashOut.workflow !== 'IDLE') {
         throw new DomainException(409, 'CASHOUT_NOT_CONFIRMABLE', 'Cash-out cannot be confirmed');
       }
-      // The provider refuses to run without a configured bank; fail before
-      // consuming the token so the user is not left with a dead order.
+      // Nhà cung cấp sẽ từ chối chạy nếu chưa cấu hình ngân hàng; cần báo
+      // lỗi trước khi tiêu thụ token để người dùng không bị kẹt với một đơn
+      // hàng chết.
       this.payout.assertConfigured();
 
       await tx.usedTransactionToken.create({ data: { jti: token.jti, paymentId: id, userId } });
@@ -142,14 +148,18 @@ export class CashOutService {
       });
     }, transactionOptions);
 
-    // Money moves only after the claim is durable.
+    // Tiền chỉ được phép di chuyển sau khi quyền xử lý đã được lưu bền vững xuống database.
     return this.drive(id);
   }
 
-  // Recovery entry point: same driver, so a restart continues exactly where the
-  // crashed worker stopped instead of issuing a second hold or payout.
+  // Điểm vào để phục hồi (recovery): dùng chung một bộ điều phối(drive), nên
+  // khi khởi động lại sẽ chạy tiếp đúng tại bước mà worker bị crash đã dừng,
+  // thay vì tạo ra một lệnh giữ tiền (hold) hoặc chi tiền (payout) thứ hai.
   async drive(id: string) {
+    // Cơ chế khóa phân tán để đảm bảo tại một thời điểm chỉ có duy nhất 1
+    // worker được phép xử lý lệnh CashOut này.
     const leaseToken = randomUUID();
+    // Giành quyền xử lý.
     const claimed = await this.store.cashOut.updateMany({
       where: {
         id,
@@ -169,24 +179,31 @@ export class CashOutService {
     }
   }
 
+  // vòng lặp điều phối state machine của một lệnh rút tiền, giúp chạy nối
+  // tiếp các bước cho đến khi hoàn tất hoặc phải tạm dừng chờ retry/đối soát.
   private async run(id: string, leaseToken: string): Promise<CashOut | null> {
-    // Bounded loop: each iteration advances one workflow step and re-reads state.
+    // Lặp 5 lần.
     for (let step = 0; step < 5; step++) {
       const cashOut = await this.store.cashOut.findUnique({ where: { id } });
       if (!cashOut || TERMINAL.includes(cashOut.status)) return cashOut;
 
+      // HOLDING: Nếu thành công thì sang vòng lặp tiếp thei (PAYOUT)
       if (cashOut.workflow === 'HOLDING') {
         const outcome = await this.placeHold(cashOut, leaseToken);
         if (outcome !== 'continue') return outcome;
         continue;
       }
 
+      // PAYOUT: Gọi issuePayout. 
+      // Nếu ngân hàng trả kết quả ngay -> 'continue' sang CAPTURING hoặc RELEASING
+      // Nếu PENDING/ lỗi mạng -> dừng ở AWAIT_RECONCILE. 
       if (cashOut.workflow === 'PAYOUT') {
         const outcome = await this.issuePayout(cashOut, leaseToken);
         if (outcome !== 'continue') return outcome;
         continue;
       }
 
+      // CAPTURING
       if (cashOut.workflow === 'CAPTURING') {
         return this.capture(cashOut, leaseToken);
       }
@@ -210,6 +227,8 @@ export class CashOutService {
     return this.store.cashOut.findUnique({ where: { id } });
   }
 
+  // Gọi wallet-service tạm giữ tiền (create hold) cho lệnh rút tiền trước
+  // trước khi gửi yêu cầu sang ngân hàng.
   private async placeHold(cashOut: CashOut, leaseToken: string): Promise<CashOut | 'continue' | null> {
     try {
       await this.wallet.createHold(
