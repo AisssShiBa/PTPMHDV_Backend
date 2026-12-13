@@ -22,6 +22,7 @@ export async function processPaymentOutboxEvent(
 ): Promise<PaymentEventResult> {
   let event: ReturnType<typeof buildPaymentFinvaultEvent>
   try {
+    // chuyển đổi thành FinvaultEvent.
     event = buildPaymentFinvaultEvent(row)
   } catch (error) {
     console.error('[Payment Outbox] Invalid event data; marking row FAILED', {

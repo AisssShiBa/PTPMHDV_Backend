@@ -6,6 +6,8 @@ type PaymentOutbox = Pick<OutboxEvent, 'id' | 'createdAt' | 'eventType' | 'aggre
 const isRecord = (value: Prisma.JsonValue): value is Prisma.JsonObject =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+// Kiểm tra và trích xuất mmột trường chuỗi bắt buộc từ payload JSON trong Outbox
+// của payment-service trước khi publish sự kiện ra RabbitMQ.
 function requiredString(data: Prisma.JsonObject, key: string): string {
   const value = data[key]
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -14,6 +16,8 @@ function requiredString(data: Prisma.JsonObject, key: string): string {
   return value
 }
 
+// Kiểm tra và chuẩn hóa số tiền (amount) thành chuỗi số nguyên VND trước khi
+// publish sự kiện ra RabbitMQ.
 function amountString(value: Prisma.JsonValue | undefined): string {
   if (typeof value !== 'string' && typeof value !== 'number') {
     throw new TypeError('Payment outbox amount must be a decimal string')
@@ -26,6 +30,8 @@ function amountString(value: Prisma.JsonValue | undefined): string {
   return match[1]
 }
 
+// Chuẩn hóa và xác thực sự kiện payment.refunded từ một bản ghi trong bảng
+// outbox (PaymentOutbox) trước khi publish lên RabbitMQ.
 function refundedEvent(row: PaymentOutbox, payload: Prisma.JsonObject): FinvaultEvent {
   // Refund workers persist raw data; also accept an already-versioned envelope.
   const event = 'eventId' in payload || 'eventType' in payload || 'data' in payload
@@ -39,12 +45,17 @@ function refundedEvent(row: PaymentOutbox, payload: Prisma.JsonObject): Finvault
   return event
 }
 
+// Hàm chuyển đổi trung tâm biến một bản ghi thô từ bảng outbox (PaymentOutbox)
+// thành một FinvaultEvent đúng chuẩn để publish lên exchange finvault.events.
 export function buildPaymentFinvaultEvent(row: PaymentOutbox): FinvaultEvent | undefined {
+  //1. Kiểm tra payload.
   if (!isRecord(row.payload)) throw new TypeError('Payment outbox payload must be an object')
   const payload = row.payload
+  //2. Sự kiện hoàn tiền.
   if (row.eventType === 'payment.refunded') return refundedEvent(row, payload)
   // Huu's durable P2P workflow already stores the complete event envelope.
   // Keep its stable ID while using main's leased outbox and retry handling.
+  //3. Sự kiện đã có envelope chẩun.
   if (row.eventType.startsWith('payment.') || row.eventType.startsWith('funding.cashout_')) {
     if (row.eventType.startsWith('payment.refund')) {
       return undefined;
@@ -63,7 +74,7 @@ export function buildPaymentFinvaultEvent(row: PaymentOutbox): FinvaultEvent | u
   const paymentId = typeof payload.id === 'string' && payload.id.length > 0
     ? payload.id
     : row.aggregateId
-
+  //4. Chuyển đổi các sự kiện legacy.
   switch (row.eventType) {
     case 'PAYMENT_SUCCESS': {
       const receiverId = typeof payload.destinationUserId === 'string' && payload.destinationUserId.length > 0
@@ -94,6 +105,7 @@ export function buildPaymentFinvaultEvent(row: PaymentOutbox): FinvaultEvent | u
   }
 }
 
+// Khởi tạo và cung cấp clien publish sự kiện chuẩn FinVault lên RabbitMQ cho payment-service
 export function createPaymentFinvaultPublisher(url = process.env.RABBITMQ_URL) {
   if (!url) throw new Error('RABBITMQ_URL is required for FinVault event publishing')
   const publisher = createPublisher({ url })

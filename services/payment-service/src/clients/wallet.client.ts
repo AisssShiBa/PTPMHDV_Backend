@@ -1,4 +1,4 @@
-import { DomainException } from '../utils/domain.exception';
+ import { DomainException } from '../utils/domain.exception';
 import { internalKey } from '../config/secrets';
 
 function getInternalKey(): string {
@@ -43,23 +43,33 @@ export class WalletClient {
     }
     return json.data;
   }
+  
+  // Gọi hold tiền.
   async createHold(userId: string, amount: string, referenceId: string, expiresAt: string, destinationUserId?: string, destinationOwnerType?: string) {
     return this.request(userId, 'hold', { amount, referenceId, expiresAt, destinationUserId, destinationOwnerType });
   }
+
+  // Gọi mở rộng thời gian hold.
   async extendHold(userId: string, referenceId: string, expiresAt: string) {
     return this.request(userId, 'hold/extend', { referenceId, expiresAt });
   }
+
+  // Gọi trừ thật.
   async captureHold(userId: string, referenceId: string) {
     return this.request(userId, 'capture', { referenceId });
   }
+
+  // Gọi trả lại tiền hold (trường hợp thanh toán không được). => hold quay về 0
   async releaseHold(userId: string, referenceId: string) {
     return this.request(userId, 'release', { referenceId });
   }
 
+  // Hoàn tiền (trường hợp đã trừ hold trừ theo luồng thật) 
   async refundCapture(userId: string, originalReferenceId: string, referenceId: string, amount: string) {
     return this.request(userId, 'refund', { originalReferenceId, referenceId, amount });
   }
 
+  // Tra cứu lại trạng thái thực tế của một giao dịch của wallet-service.
   async lookupTransaction(referenceId: string) {
     let response: Response;
     try {

@@ -13,6 +13,7 @@ const notificationClient = new NotificationClient()
 const MAX_LEGACY_RETRIES = 10
 let finvaultPublisher: ReturnType<typeof createPaymentFinvaultPublisher> | undefined
 
+// Tạo kết nối với RabbitMQ.
 const getFinvaultPublisher = () => {
   if (!finvaultPublisher) finvaultPublisher = createPaymentFinvaultPublisher()
   return finvaultPublisher
