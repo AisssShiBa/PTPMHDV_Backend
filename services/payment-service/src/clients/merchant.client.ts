@@ -28,7 +28,10 @@ export class MerchantClient {
     this.timeoutMs = timeoutMs;
   }
 
+  // Gọi sang merchant-service khi người dùng tạo đơn thanh toán QR.
   async resolveQr(qrToken: string): Promise<ResolvedMerchantQrDto> {
+    // 1. Gửi HTTP.
+    // Gọi lúc tạo đơn (Checkout).
     let response: Response;
     try {
       response = await fetch(`${this.baseUrl}/api/merchants/qr/resolve`, {
@@ -48,6 +51,7 @@ export class MerchantClient {
       );
     }
 
+    // 2. Xư lý lỗi để gửi lại.
     if (response.status >= 500) {
       throw new DomainException(
         503,
@@ -56,6 +60,7 @@ export class MerchantClient {
       );
     }
 
+    // 3. Đọc JSON phản hồi.
     let body: any = null;
     try {
       body = await response.json();
@@ -67,6 +72,7 @@ export class MerchantClient {
       );
     }
 
+    // 4. Xư lý lỗi 4xx.
     if (!response.ok) {
       const code = body?.error?.code || body?.code;
       if (response.status === 400 || code === 'INVALID_QR') {
@@ -85,6 +91,7 @@ export class MerchantClient {
       );
     }
 
+    // 5. Kiểm tra dữ liệu bắt buộc merchantId và outletId.
     const data = body?.data;
     if (!data || typeof data.merchantId !== 'string' || typeof data.outletId !== 'string') {
       throw new DomainException(
@@ -94,6 +101,7 @@ export class MerchantClient {
       );
     }
 
+    //6. Chuẩn hóa return.
     return {
       merchantId: data.merchantId,
       outletId: data.outletId,
@@ -105,8 +113,13 @@ export class MerchantClient {
     };
   }
 
+  // - Dùng để kiểm tra trạng thái hoạt động hiện tại của cửa hàng.
+  // - Mục đích để chắc chắn cửa hàng vẫn active: true, tráng trường
+  // hợp từ lúc quét QR đến lúc nhập PIN của hàng bị Admin khóa.
   async checkMerchantActive(merchantId: string): Promise<MerchantActiveStatusDto> {
     let response: Response;
+    // Gọi HTTP sang service merchant.
+    // API nà gọi khi xác nhận trả tiền.
     try {
       response = await fetch(
         `${this.baseUrl}/api/merchants/${encodeURIComponent(merchantId)}/active`,
@@ -126,6 +139,7 @@ export class MerchantClient {
       );
     }
 
+    // Xử lý như này để cho phép thử lại.
     if (response.status >= 500) {
       throw new DomainException(
         503,
@@ -134,6 +148,7 @@ export class MerchantClient {
       );
     }
 
+    // Được xử lý riêng, vì merchant này không tồn tại.
     if (response.status === 404) {
       return { active: false, status: 'NOT_FOUND' };
     }
@@ -149,6 +164,7 @@ export class MerchantClient {
       );
     }
 
+    // Các mã lỗi còn lại được chuyển thành 503 tránh nhả iền nhầm.
     if (!response.ok) {
       throw new DomainException(
         503,

@@ -39,8 +39,12 @@ async function updateClaimed(
   })
 }
 
-// Hàm xử lý một sư kiện, gửi tin nhắn sự kiện này sang RabbitMQ (để thông báo notification-service) kịp thời gửi thông báo cho user
-async function processClaimedEvent(id: string, lockToken: string): Promise<void> {
+/* 
+Hàm xử lý một sư kiện, gửi tin nhắn sự kiện này sang RabbitMQ 
+(để thông báo notification-service) kịp thời gửi thông báo cho user
+*/
+// xử lý tất cả các sự kiện trong bảng OutboxEvent của payment-service.
+ async function processClaimedEvent(id: string, lockToken: string): Promise<void> {
   const event = await prisma.outboxEvent.findFirst({
     where: { id, status: OutboxEventStatus.PROCESSING, lockToken }
   })
@@ -78,6 +82,7 @@ async function processClaimedEvent(id: string, lockToken: string): Promise<void>
     return
   }
 
+  // Kiểm tra tính hợp lệ của userId.
   const userId = typeof payload.userId === 'string' ? payload.userId : ''
   if (!userId.trim()) {
     console.error('[Payment Outbox] Invalid legacy event data; marking row FAILED', {
@@ -88,6 +93,7 @@ async function processClaimedEvent(id: string, lockToken: string): Promise<void>
     return
   }
 
+  // Gửi sự kiện Legacy lên RabbitMQ để gửi sang notification-service.
   const legacyPayload = { eventId: event.id, userId, type: event.eventType, message }
   let sent = false
   try {
@@ -102,6 +108,7 @@ async function processClaimedEvent(id: string, lockToken: string): Promise<void>
   }
 
   try {
+    // Fallback qua HTTP và xử lý Retry/Failed.
     if (!sent) await notificationClient.send(userId, event.eventType, message, event.id)
     await updateClaimed(id, lockToken, {
       status: OutboxEventStatus.SENT,
@@ -164,12 +171,14 @@ export function drainOutbox(): Promise<void> {
   return runDrain()
 }
 
+// Đóng kết nối.
 export async function closeFinvaultOutboxPublisher(): Promise<void> {
   const publisher = finvaultPublisher
   finvaultPublisher = undefined
   await publisher?.close()
 }
 
+// Khởi tạo kết nối đến RabittMQ.
 export const startOutboxJob = () => {
   cron.schedule('*/1 * * * * *', () => {
     void drainOutbox().catch(error => {

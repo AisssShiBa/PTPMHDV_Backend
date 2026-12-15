@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { internalKey } from '../config/secrets';
 
+// Thực thi gọi phương thức POST khi publish RabbitMQ thất bại.
 export class NotificationClient {
   private baseUrl: string;
 
