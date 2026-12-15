@@ -9,6 +9,7 @@ export const REFUND_OUTBOX_LEASE_MS = 60_000;
 
 const defaultWalletClient = new WalletClient();
 
+// Lấy và khóa quyền xử lý (claim/lock) một lô tối đa 10 sự kiện hoàn tiền.
 export async function claimRefundOutboxEvents(
   prismaClient: PrismaClient,
   now = new Date(),
@@ -52,11 +53,13 @@ export async function processRefundEvent(
   const db = dependencies.prismaClient ?? prisma;
   const wallet = dependencies.walletClient ?? defaultWalletClient;
 
+  // 1. Xác nhận quyền lock
   const event = await db.outboxEvent.findFirst({
     where: { id: claim.id, status: OutboxEventStatus.PROCESSING, lockToken: claim.lockToken },
   });
   if (!event) return { status: 'IGNORED' };
 
+  // 2. Kiểm tra trạng thái hiện tại của payment.
   const payload = event.payload as Record<string, any>;
   const paymentId = payload.paymentId || event.aggregateId;
   const referenceId = payload.referenceId || `refund_${paymentId}`;
@@ -89,11 +92,13 @@ export async function processRefundEvent(
     return { status: 'FAILED' };
   }
 
-  // K13-9: Khi đã thử trước đó và bị gián đoạn, tra cứu lookup tại Wallet trước khi gọi lại
+  // 3. Tra cứu lại trên Wallet nếu đây là thử lại.
   if (payment.refundAttempts > 0) {
     try {
       const lookup = await wallet.lookupTransaction(referenceId);
       if (lookup && lookup.exists && lookup.status === 'COMPLETED') {
+        // Nếu ví báo COMPLETED -> không gọi hoàn tiền nữ mà chốt luôn.
+        // Chuyển trạng thái payment sang REFUNDED.
         const refundedAt = new Date(lookup.createdAt || Date.now());
         await db.$transaction(async (tx) => {
           await tx.payment.update({
@@ -112,6 +117,7 @@ export async function processRefundEvent(
             },
           });
 
+          // Tạo sự kiện payment.refunded.
           await tx.outboxEvent.create({
             data: {
               id: randomUUID(),
@@ -151,8 +157,9 @@ export async function processRefundEvent(
   try {
     const refundResult = await wallet.refundCapture(payment.userId, originalReferenceId, referenceId, amountStr);
     const refundedAt = new Date();
-
+    // Thành công.
     await db.$transaction(async (tx) => {
+      // Cập nhật REFUND.
       await tx.payment.update({
         where: { id: paymentId },
         data: {
@@ -169,6 +176,7 @@ export async function processRefundEvent(
         },
       });
 
+      // Tạp sự kiện payment.refunded
       await tx.outboxEvent.create({
         data: {
           id: randomUUID(),
@@ -202,6 +210,7 @@ export async function processRefundEvent(
     const message = error.message || 'Refund failed';
 
     // K13-10: 4xx xác định (INSUFFICIENT_FUNDS, CAPTURE_NOT_FOUND, AMOUNT_MISMATCH, ALREADY_REFUNDED, REFERENCE_ID_REUSED)
+    // Xử lý lại cũng thất bại nên dừng retry.
     const isDeterministic4xx =
       (status !== undefined && status >= 400 && status < 500) ||
       ['INSUFFICIENT_FUNDS', 'CAPTURE_NOT_FOUND', 'AMOUNT_MISMATCH', 'ALREADY_REFUNDED', 'REFERENCE_ID_REUSED'].includes(code);
@@ -213,6 +222,7 @@ export async function processRefundEvent(
       );
 
       await db.$transaction(async (tx) => {
+        // Chuyển trạng thái.
         await tx.payment.update({
           where: { id: paymentId },
           data: {
@@ -231,6 +241,7 @@ export async function processRefundEvent(
           },
         });
 
+        // Tại sự kiện refund_failed.
         await tx.outboxEvent.create({
           data: {
             id: randomUUID(),
