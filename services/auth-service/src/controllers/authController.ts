@@ -7,15 +7,20 @@ import { env } from '../config/env'
 const REFRESH_TOKEN_MAX_AGE = 14 * 24 * 60 * 60 * 1000 // 14 ngày
 
 /**
- * Cấu hình Cookie đồng nhất cho Refresh Token trên Web Client
+ * Cấu hình Cookie đồng nhất cho Refresh Token trên Web Client.
+ * Hỗ trợ cả trường hợp Gateway chạy sau HTTPS tunnel (x-forwarded-proto=https).
  */
-const getCookieOptions = () => ({
-  httpOnly: true,
-  secure: env.isProduction,
-  sameSite: (env.isProduction ? 'none' : 'lax') as 'none' | 'lax',
-  path: '/api/auth',
-  maxAge: REFRESH_TOKEN_MAX_AGE
-})
+const getCookieOptions = (req: Request) => {
+  const forwardedProto = req.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase()
+  const isHttps = env.isProduction || req.secure || forwardedProto === 'https'
+  return {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    path: '/api/auth',
+    maxAge: REFRESH_TOKEN_MAX_AGE
+  }
+}
 
 /**
  * Nhận diện nền tảng Client gửi request (Web vs Mobile App)
@@ -76,7 +81,7 @@ export const signIn = asyncHandler(async (req: Request, res: Response): Promise<
 
   if (!isMobile) {
     // Web: Set HTTP-Only Cookie
-    res.cookie('refreshToken', result.refreshToken, getCookieOptions())
+    res.cookie('refreshToken', result.refreshToken, getCookieOptions(req))
   }
 
   return success(
@@ -104,7 +109,7 @@ export const refresh = asyncHandler(async (req: Request, res: Response): Promise
 
   if (!isMobile) {
     // Web: Cập nhật lại Cookie với Refresh Token mới được xoay vòng
-    res.cookie('refreshToken', result.refreshToken, getCookieOptions())
+    res.cookie('refreshToken', result.refreshToken, getCookieOptions(req))
   }
 
   return success(
@@ -130,11 +135,12 @@ export const signOut = asyncHandler(async (req: Request, res: Response): Promise
   const isMobile = isMobileClient(req)
   if (!isMobile) {
     // Web: Xóa cookie với chính xác các tùy chọn như lúc tạo
+    const cookieOpts = getCookieOptions(req)
     res.clearCookie('refreshToken', {
-      httpOnly: true,
-      secure: env.isProduction,
-      sameSite: (env.isProduction ? 'none' : 'lax') as 'none' | 'lax',
-      path: '/api/auth'
+      httpOnly: cookieOpts.httpOnly,
+      secure: cookieOpts.secure,
+      sameSite: cookieOpts.sameSite,
+      path: cookieOpts.path
     })
   }
 
