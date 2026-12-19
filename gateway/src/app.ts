@@ -55,6 +55,7 @@ const createServiceProxy = (pathFilter: string, target: string, ws: boolean = fa
         target,
         pathFilter,
         changeOrigin: true,
+        xfwd: true,
         ws,                  // Hỗ trợ WebSocket (Upgrade connection)
         timeout: 10000,      // Timeout kết nối tới service (10s)
         proxyTimeout: 10000, // Timeout chờ service con xử lý xong (10s)
