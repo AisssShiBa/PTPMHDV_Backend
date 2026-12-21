@@ -31,7 +31,12 @@ export function userResponse(profile: UserProfile) {
   const { kycObjectKey, kycBackObjectKey, idImageUrl, kycRejectReason, ...data } = profile
   return { ...data, hasKycDocument: Boolean(kycObjectKey) }
 }
-export async function provisionProfile(tx: Prisma.TransactionClient, authUserId: string, email: string) {
+export async function provisionProfile(
+  tx: Prisma.TransactionClient,
+  authUserId: string,
+  email: string,
+  details?: { phone?: string; fullName?: string }
+) {
   const existing = await tx.user.findUnique({ where: { authUserId } })
   if (existing) {
     if (existing.deletedAt || existing.email !== email) throw new HttpError(409, 'PROFILE_CONFLICT', 'Profile conflicts with registration')
@@ -39,7 +44,14 @@ export async function provisionProfile(tx: Prisma.TransactionClient, authUserId:
   }
   const duplicate = await tx.user.findUnique({ where: { email } })
   if (duplicate) throw new HttpError(409, 'PROFILE_CONFLICT', 'Email belongs to another profile')
-  return tx.user.create({ data: { authUserId, email } })
+  return tx.user.create({
+    data: {
+      authUserId,
+      email,
+      ...(details?.phone ? { phone: details.phone } : {}),
+      ...(details?.fullName ? { fullName: details.fullName } : {})
+    }
+  })
 }
 export async function setKycStatus(profile: UserProfile, status: UserProfile['kycStatus'], reason?: string) {
   if (profile.kycStatus === status) return profile

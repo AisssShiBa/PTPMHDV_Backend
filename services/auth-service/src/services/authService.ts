@@ -24,17 +24,22 @@ export const AuthService = {
    * 1. Đăng ký tài khoản người dùng mới
    */
   signUp: async (input: SignUpInput, requestId?: string) => {
-    const { email, password, username, firstName, lastName } = input
+    const { phone, email, password, username, firstName, lastName } = input
 
-    // Kiểm tra trùng lặp email hoặc username
+    // Kiểm tra trùng lặp SĐT, Gmail hoặc tên đăng nhập
     const existing = await prisma.user.findFirst({
       where: {
-        OR: [{ email }, { username }]
+        OR: [{ phone }, { email }, { username }]
       }
     })
 
     if (existing) {
-      const field = existing.email === email ? 'Email' : 'Tên đăng nhập'
+      const field =
+        existing.phone === phone
+          ? 'Số điện thoại'
+          : existing.email === email
+            ? 'Gmail'
+            : 'Tên đăng nhập'
       throw new AppError(409, 'DUPLICATE_RESOURCE', `${field} đã được sử dụng`)
     }
 
@@ -48,6 +53,7 @@ export const AuthService = {
       const user = await tx.user.create({
         data: {
           username,
+          phone,
           firstName,
           lastName,
           email,
@@ -62,6 +68,7 @@ export const AuthService = {
           payload: {
             authUserId: user.id,
             email: user.email,
+            phone: user.phone,
             username: user.username,
             firstName: user.firstName,
             lastName: user.lastName
@@ -78,6 +85,7 @@ export const AuthService = {
       user: {
         id: newUser.id,
         username: newUser.username,
+        phone: newUser.phone,
         email: newUser.email,
         firstName: newUser.firstName,
         lastName: newUser.lastName,
@@ -92,13 +100,13 @@ export const AuthService = {
   signIn: async (input: SignInInput) => {
     const { username, password } = input
 
-    // Tìm kiếm user linh hoạt theo cả username hoặc email
+    // Tìm kiếm user theo số điện thoại hoặc tên đăng nhập
     const identifier = username.trim()
     const user = await prisma.user.findFirst({
       where: {
         OR: [
           { username: identifier },
-          { email: identifier }
+          { phone: identifier }
         ]
       }
     })
@@ -108,7 +116,7 @@ export const AuthService = {
     const isPasswordValid = await bcrypt.compare(password, hashToCompare)
 
     if (!user || !isPasswordValid) {
-      throw new AppError(401, 'INVALID_CREDENTIALS', 'Tên đăng nhập hoặc mật khẩu không chính xác')
+      throw new AppError(401, 'INVALID_CREDENTIALS', 'Số điện thoại, tên đăng nhập hoặc mật khẩu không chính xác')
     }
 
     // Ký Access Token ngắn hạn (15 phút)
@@ -142,6 +150,7 @@ export const AuthService = {
       user: {
         id: user.id,
         username: user.username,
+        phone: user.phone,
         email: user.email,
         firstName: user.firstName,
         lastName: user.lastName,
@@ -233,6 +242,7 @@ export const AuthService = {
       user: {
         id: session.user.id,
         username: session.user.username,
+        phone: session.user.phone,
         email: session.user.email,
         firstName: session.user.firstName,
         lastName: session.user.lastName,
