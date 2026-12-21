@@ -89,3 +89,27 @@ model UtilityOutbox {
   @@index([publishedAt, lockedUntil, createdAt])
   @@map("utility_outbox")
 }
+
+enum BillStatus {
+  UNPAID
+  PAID
+}
+
+model Bill {
+  id             String     @id @default(uuid())
+  provider       String
+  customerCode   String     @map("customer_code")
+  customerName   String     @map("customer_name")
+  period         String
+  amount         Decimal    @db.Decimal(20, 2)
+  status         BillStatus @default(UNPAID)
+  utilityOrderId String?    @unique @map("utility_order_id")
+  providerRef    String?    @map("provider_ref")
+  paidAt         DateTime?  @map("paid_at")
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+
+  @@unique([provider, customerCode, period])
+  @@index([provider, customerCode, status])
+  @@map("bills")
+}

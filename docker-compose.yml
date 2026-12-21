@@ -372,6 +372,8 @@ services:
       # Sandbox only: deterministic fake top-ups, no real money.
       - MOCK_PROVIDER_ENABLED=true
       - PROVIDER_BASE_URL=http://utilities-service:3008
+      - BILL_GEN_ENABLED=true
+      - BILL_GEN_INTERVAL_MS=300000
       - PROVIDER_TIMEOUT_MS=10000
       - RECOVERY_ENABLED=true
       - RECOVERY_INTERVAL_MS=30000
