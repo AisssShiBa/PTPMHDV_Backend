@@ -26,10 +26,26 @@ async function findProfile(where: Prisma.UserWhereInput): Promise<UserProfile> {
   return profile
 }
 
+export function formatFullNameUnsignedUpper(name?: string | null): string | undefined {
+  const trimmed = name?.trim()
+  if (!trimmed) return undefined
+  return trimmed
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/\s+/g, ' ')
+    .toUpperCase()
+}
+
 export function userResponse(profile: UserProfile) {
   // The rejection reason is only ever shown to the owner through /me/kyc.
   const { kycObjectKey, kycBackObjectKey, idImageUrl, kycRejectReason, ...data } = profile
-  return { ...data, hasKycDocument: Boolean(kycObjectKey) }
+  return {
+    ...data,
+    fullName: formatFullNameUnsignedUpper(data.fullName) ?? data.fullName,
+    hasKycDocument: Boolean(kycObjectKey)
+  }
 }
 export async function provisionProfile(
   tx: Prisma.TransactionClient,
@@ -44,12 +60,13 @@ export async function provisionProfile(
   }
   const duplicate = await tx.user.findUnique({ where: { email } })
   if (duplicate) throw new HttpError(409, 'PROFILE_CONFLICT', 'Email belongs to another profile')
+  const normalizedFullName = formatFullNameUnsignedUpper(details?.fullName)
   return tx.user.create({
     data: {
       authUserId,
       email,
       ...(details?.phone ? { phone: details.phone } : {}),
-      ...(details?.fullName ? { fullName: details.fullName } : {})
+      ...(normalizedFullName ? { fullName: normalizedFullName } : {})
     }
   })
 }

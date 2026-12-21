@@ -21,7 +21,11 @@ test('H11 exact email/phone matches return only masked identity; wildcards and p
   const recipient = await create({ fullName: 'Nguyễn Văn Bình', phone: '091' + randomUUID() })
   for (const q of [recipient.email.toUpperCase(), recipient.phone!]) {
     const result = await lookup(caller.authUserId, q).expect(200)
-    assert.deepEqual(result.body.data, { authUserId: recipient.authUserId, maskedName: 'Nguyễn V. B.' })
+    assert.deepEqual(result.body.data, {
+      authUserId: recipient.authUserId,
+      fullName: 'NGUYEN VAN BINH',
+      maskedName: 'Nguyễn V. B.'
+    })
     assert.equal(result.headers['cache-control'], 'no-store')
   }
   for (const q of [recipient.email.slice(0, 8), '%@example.test', '_@example.test', recipient.phone!.slice(0, 5)])

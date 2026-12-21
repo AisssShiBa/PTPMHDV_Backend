@@ -5,7 +5,7 @@ import { z } from 'zod';
 const amountSchema = z
   .string({ message: 'amount là bắt buộc và phải là chuỗi số nguyên VND' })
   .regex(/^\d+$/, 'amount phải là số nguyên VND')
-  .refine((value) => value.length <= 18 && BigInt(value) > 0n, 'amount phải lớn hơn 0');
+  .refine((value) => value.length <= 18 && BigInt(value) >= 10000n, 'Số tiền rút tối thiểu là 10.000 VND');
 
 export const createCashOutSchema = z.object({
   headers: z
