@@ -1,5 +1,6 @@
 import { prisma } from '../config/prisma'
 import { HttpError } from '../utils/errors'
+import { formatFullNameUnsignedUpper } from './user.service'
 
 // A rolling minute, shared by all instances. The conflicting row is locked by
 // PostgreSQL, so concurrent requests cannot each spend the same remaining slot.
@@ -35,5 +36,9 @@ export async function lookupRecipient(query: string, callerAuthUserId: string) {
   const recipient = matches[0]
   if (matches.length !== 1 || recipient.deletedAt || recipient.authUserId === callerAuthUserId)
     throw new HttpError(404, 'RECIPIENT_NOT_FOUND', 'Recipient not found')
-  return { authUserId: recipient.authUserId, maskedName: maskName(recipient.fullName) }
+  return {
+    authUserId: recipient.authUserId,
+    fullName: formatFullNameUnsignedUpper(recipient.fullName) ?? null,
+    maskedName: maskName(recipient.fullName)
+  }
 }

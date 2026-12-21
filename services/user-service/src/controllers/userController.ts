@@ -3,7 +3,7 @@ import { prisma } from '../config/prisma'
 import { RequestWithContext } from '../middlewares/requestId'
 import { requireAdmin, requireOwner } from '../utils/access'
 import { HttpError } from '../utils/errors'
-import { findProfileByAuthUserId, resolveProfileByIdOrAuthUserId, setKycStatus, userResponse } from '../services/user.service'
+import { findProfileByAuthUserId, formatFullNameUnsignedUpper, resolveProfileByIdOrAuthUserId, setKycStatus, userResponse } from '../services/user.service'
 import { kycBody, ListUsersQuery } from '../validations/user.validation'
 import { submitDocuments, documentUrl, documentUrls } from '../services/kyc.service'
 import { updateKycTier } from '../services/kyc-tier.service'
@@ -46,7 +46,11 @@ export async function updateUser(req: RequestWithContext, res: Response) {
   const profile = await findRequestedProfile(req)
   requireOwner(req, profile.authUserId)
   const profileId = profile.id
-  const updated = await prisma.user.update({ where: { id: profileId, deletedAt: null }, data: { ...req.body, version: { increment: 1 } } })
+  const body = { ...req.body }
+  if (typeof body.fullName === 'string') {
+    body.fullName = formatFullNameUnsignedUpper(body.fullName) ?? body.fullName
+  }
+  const updated = await prisma.user.update({ where: { id: profileId, deletedAt: null }, data: { ...body, version: { increment: 1 } } })
   return res.json({ success: true, message: 'Success', data: userResponse(updated) })
 }
 // Runs before multer buffers a file.
