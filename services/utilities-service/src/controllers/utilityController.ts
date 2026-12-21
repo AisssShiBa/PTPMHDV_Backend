@@ -5,7 +5,7 @@ import { amountToIntegerString } from '../utils/money'
 import type { OrderView } from '../types/utility'
 import type { PaymentClient } from '../types/utility'
 import { createUtilityOrder, findOrderForUser } from '../services/orderService'
-import { lookupBill } from '../services/billService'
+import { lookupBillAsync } from '../services/billService'
 import {
   parseBillPayBody,
   parseTopupBody,
@@ -97,7 +97,7 @@ export const lookupBillHandler = async (req: Request, res: Response, next: NextF
     userIdFrom(req)
     const provider = typeof req.query.provider === 'string' ? req.query.provider : ''
     const customerCode = typeof req.query.customerCode === 'string' ? req.query.customerCode : ''
-    const bill = lookupBill(provider, customerCode)
+    const bill = await lookupBillAsync(provider, customerCode)
     return res.status(200).json({
       success: true,
       data: {
@@ -122,7 +122,7 @@ export const payBillHandler =
         throw new HttpError(401, 'INVALID_GATEWAY_TOKEN', 'Gateway Token không hợp lệ hoặc đã hết hạn.')
       }
 
-      const bill = lookupBill(provider, customerCode)
+      const bill = await lookupBillAsync(provider, customerCode)
       if (BigInt(amount) !== BigInt(bill.amount)) {
         throw new HttpError(409, 'BILL_AMOUNT_MISMATCH', 'Số tiền không khớp với hóa đơn.')
       }

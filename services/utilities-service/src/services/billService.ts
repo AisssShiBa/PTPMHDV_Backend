@@ -1,4 +1,7 @@
+import { env } from '../config/env'
+import { prisma } from '../config/prisma'
 import { HttpError } from '../utils/errors'
+import { BillProviderService, PrismaBillRepository } from './billProviderService'
 
 export type BillLookup = {
   provider: string
@@ -39,6 +42,22 @@ export function lookupBill(provider: string, customerCode: string): BillLookup {
     customerName: `Khách hàng ${customerCode.slice(-4)}`,
     amount: amount.toString(),
     period: '2026-10'
+  }
+}
+
+const defaultBillProvider = new BillProviderService(new PrismaBillRepository(prisma))
+
+export async function lookupBillAsync(provider: string, customerCode: string): Promise<BillLookup> {
+  if (!env.billGenEnabled) {
+    return lookupBill(provider, customerCode)
+  }
+  const bill = await defaultBillProvider.lookup(provider, customerCode)
+  return {
+    provider: bill.provider,
+    customerCode: bill.customerCode,
+    customerName: bill.customerName,
+    amount: bill.amount,
+    period: bill.period,
   }
 }
 

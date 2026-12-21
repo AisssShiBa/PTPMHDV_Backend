@@ -1,5 +1,8 @@
 import { env } from '../config/env'
+import { prisma } from '../config/prisma'
+import { HttpError } from '../utils/errors'
 import type { ProviderClient, ProviderOutcome } from '../types/utility'
+import { BillProviderService, PrismaBillRepository } from './billProviderService'
 
 const outcomeFromPayload = (status: number, payload: any): ProviderOutcome => {
   if (status === 504) return { status: 'TIMEOUT' }
@@ -27,6 +30,8 @@ const outcomeFromPayload = (status: number, payload: any): ProviderOutcome => {
 }
 
 export class HttpProviderClient implements ProviderClient {
+  private readonly billProvider = new BillProviderService(new PrismaBillRepository(prisma))
+
   constructor(
     private readonly baseUrl: string = env.providerBaseUrl,
     private readonly internalKey: string = env.internalKey,
@@ -65,12 +70,22 @@ export class HttpProviderClient implements ProviderClient {
     })
   }
 
-  payBill(input: {
+  async payBill(input: {
     orderId: string
     providerCode: string
     customerCode: string
     amount: string
   }): Promise<ProviderOutcome> {
+    if (env.billGenEnabled) {
+      try {
+        return await this.billProvider.payBill(input)
+      } catch (err) {
+        if (err instanceof HttpError) {
+          return { status: 'FAILED', reason: err.code }
+        }
+        return { status: 'TIMEOUT' }
+      }
+    }
     return this.request('/internal/mock-provider/topup', {
       method: 'POST',
       body: JSON.stringify({

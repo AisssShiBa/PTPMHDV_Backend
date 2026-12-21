@@ -4,6 +4,7 @@ import { createDefaultAppOptions, createUtilityApp } from './app'
 import { startUtilityEventsConsumer } from './services/utilityEventsConsumer'
 import { createRecoveryJob } from './services/recoveryService'
 import { startUtilityOutboxPublisher } from './services/utilityOutbox'
+import { BillProviderService, PrismaBillRepository } from './services/billProviderService'
 
 const dependencies = createDefaultAppOptions()
 const app = createUtilityApp(dependencies)
@@ -32,10 +33,28 @@ async function start() {
     }
   )
 
+  const billProvider = new BillProviderService(new PrismaBillRepository(prisma))
+  const runBillGeneration = async () => {
+    try {
+      const created = await billProvider.generatePeriodicBills()
+      if (created.length > 0) {
+        console.log(`[utilities-service] Generated ${created.length} periodic UNPAID bills`)
+      }
+    } catch (err) {
+      console.error('[utilities-service] Periodic bill generation failed:', err)
+    }
+  }
+  let billGenTimer: NodeJS.Timeout | undefined
+  if (env.billGenEnabled) {
+    void runBillGeneration()
+    billGenTimer = setInterval(() => void runBillGeneration(), env.billGenIntervalMs)
+  }
+
   let stopping = false
   const shutdown = () => {
     if (stopping) return
     stopping = true
+    if (billGenTimer) clearInterval(billGenTimer)
     recovery?.stop()
     publisherStop.abort()
     server.close(async () => {
