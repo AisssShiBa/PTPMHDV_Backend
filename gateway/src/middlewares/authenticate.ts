@@ -37,6 +37,7 @@ const PUBLIC_ROUTES: PublicRoute[] = [
     { method: '*', path: '/health' },
     { method: 'GET', path: /^\/api\/payments\/topups\/vnpay\/(ipn|return)$/ },
     { method: 'GET', path: /^\/api\/funding\/vnpay\/(ipn|return)$/ },
+    { method: 'POST', path: '/api/funding/payos/webhook' },
     { method: '*', path: /^\/socket\.io(\/.*)?$/ },    // Whitelist WebSocket handshake (notification-service tự xác thực)
 ]
 

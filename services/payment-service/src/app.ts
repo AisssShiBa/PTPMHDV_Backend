@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import morgan from 'morgan';
 import paymentRoutes from './routes/payment.routes';
 import fundingVnpayRoutes from './funding/routes/vnpay.routes';
+import fundingPayosRoutes from './funding/routes/payos.routes';
 import fundingCashOutRoutes from './funding/routes/cashout.routes';
 import mockPayoutRoutes from './funding/routes/mock-payout.internal.routes';
 import { errorHandler } from './middlewares/errorHandler';
@@ -34,6 +35,7 @@ app.use('/internal/mock-payout', mockPayoutRoutes);
 
 app.use('/api/payments', paymentRoutes);
 app.use('/api/funding/vnpay', fundingVnpayRoutes);
+app.use('/api/funding/payos', fundingPayosRoutes);
 app.use('/api/funding/cash-out', fundingCashOutRoutes);
 
 app.use(errorHandler);

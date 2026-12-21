@@ -3,8 +3,17 @@ import * as crypto from 'crypto';
 import { DomainException } from '../utils/domain.exception';
 import { WalletClient } from '../clients/wallet.client';
 import { prisma } from '../utils/prisma';
+import {
+  isPayosTopupConfigured,
+  payosTopupConfig,
+  PayosTopupClient,
+  verifyPayosWebhookSignature,
+} from '../funding/clients/payos-topup.client';
 
 const defaultWalletClient = new WalletClient();
+const defaultPayosTopupClient = new PayosTopupClient();
+
+export type TopupProvider = 'vnpay' | 'payos';
 
 type VnpayParams = Record<string, string>;
 
@@ -25,6 +34,7 @@ export interface TopupStore {
 export interface TopupServiceDeps {
   store?: TopupStore;
   walletClient?: Pick<WalletClient, 'topupCredit'>;
+  payosTopupClient?: Pick<PayosTopupClient, 'createPaymentLink' | 'getPaymentLinkInfo' | 'assertConfigured'>;
 }
 
 // VNPAY terminates the IPN flow on 00/02 and retries on 99.
@@ -43,14 +53,29 @@ const PROCESSING_LEASE_MS = 2 * 60 * 1000;
 export class TopupService {
   private readonly store: TopupStore;
   private readonly walletClient: Pick<WalletClient, 'topupCredit'>;
+  private readonly payosTopupClient: Pick<PayosTopupClient, 'createPaymentLink' | 'getPaymentLinkInfo' | 'assertConfigured'>;
 
   constructor(deps: TopupServiceDeps = {}) {
     this.store = deps.store ?? (prisma as unknown as TopupStore);
     this.walletClient = deps.walletClient ?? defaultWalletClient;
+    this.payosTopupClient = deps.payosTopupClient ?? defaultPayosTopupClient;
   }
 
-  // Khởi tạo giao dịch nạp tiền và đường link thanh toán VNPAY trả về 
-  async createTopup(userId: string, amount: string | number, ipAddr: string, idempotencyKey?: string) {
+  // Khởi tạo giao dịch nạp tiền và đường link thanh toán (VNPAY hoặc payOS VietQR)
+  async createTopup(
+    userId: string,
+    amount: string | number,
+    ipAddr: string,
+    idempotencyKey?: string,
+    provider?: TopupProvider,
+  ) {
+    const selectedProvider: TopupProvider =
+      provider ?? (process.env.TOPUP_PROVIDER?.trim().toLowerCase() === 'payos' ? 'payos' : 'vnpay');
+
+    if (selectedProvider === 'payos') {
+      return this.createPayosTopup(userId, amount, idempotencyKey);
+    }
+
     const tmnCode = this.requireConfig('VNP_TMN_CODE');
     const secretKey = this.requireConfig('VNP_HASH_SECRET');
     const vnpUrl = this.requireConfig('VNP_URL');
@@ -294,10 +319,188 @@ export class TopupService {
     return { scanned: rows.length, approved, retried };
   }
 
+  private async createPayosTopup(userId: string, amount: string | number, idempotencyKey?: string) {
+    this.payosTopupClient.assertConfigured();
+
+    const amountDecimal = new Prisma.Decimal(amount);
+    if (!amountDecimal.isInteger() || amountDecimal.lte(0)) {
+      throw new DomainException(400, 'INVALID_AMOUNT', 'Amount must be a positive integer VND value');
+    }
+
+    const replay = async () => {
+      const existing = await this.store.topupRequest.findUnique({
+        where: { userId_idempotencyKey: { userId, idempotencyKey } },
+      });
+      if (!existing) return null;
+      if (!existing.amount.eq(amountDecimal)) {
+        throw new DomainException(422, 'IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_PAYLOAD', 'Idempotency key has a different payload');
+      }
+      if (!existing.paymentUrl) {
+        throw new DomainException(409, 'TOPUP_CREATION_IN_PROGRESS', 'Topup creation is still pending');
+      }
+      return { topupId: existing.id, paymentUrl: existing.paymentUrl };
+    };
+
+    if (idempotencyKey) {
+      const previous = await replay();
+      if (previous) return previous;
+    }
+
+    const id = crypto.randomUUID();
+    const orderCode = Math.floor(Date.now() / 1000) * 10000 + crypto.randomInt(1000, 9999);
+    const code = `PAYOS_${orderCode}`;
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+    const link = await this.payosTopupClient.createPaymentLink({
+      orderCode,
+      amount: Number(amountDecimal.toFixed(0)),
+      description: 'Nap vi FinVault',
+      topupId: id,
+      expiredAtSeconds: Math.floor(expiresAt.getTime() / 1000),
+    });
+
+    try {
+      const topup = await this.store.topupRequest.create({
+        data: {
+          id,
+          userId,
+          amount: amountDecimal,
+          code,
+          expiresAt,
+          paymentUrl: link.checkoutUrl,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+          status: TopupStatus.PENDING,
+          auditLogs: { create: { actorId: userId, action: 'CREATE_PAYOS', toStatus: TopupStatus.PENDING } },
+        },
+      });
+      return { topupId: topup.id, paymentUrl: topup.paymentUrl };
+    } catch (error) {
+      if (idempotencyKey && (error as { code?: string }).code === 'P2002') {
+        const previous = await replay();
+        if (previous) return previous;
+      }
+      throw error;
+    }
+  }
+
+  async handlePayosWebhook(rawBody: unknown) {
+    const checksumKey = payosTopupConfig().checksumKey;
+    if (!checksumKey) {
+      throw new DomainException(503, 'TOPUP_PROVIDER_NOT_CONFIGURED', 'payOS top-up provider is not configured');
+    }
+
+    const verification = verifyPayosWebhookSignature(rawBody, checksumKey);
+    if (!verification.ok) {
+      const reason = 'reason' in verification ? verification.reason : 'invalid';
+      throw new DomainException(400, 'INVALID_SIGNATURE', `Invalid payOS webhook signature: ${reason}`);
+    }
+
+    const { payload } = verification;
+    const rawOrderCode = payload.data.orderCode;
+    const orderCode = typeof rawOrderCode === 'number' ? rawOrderCode : Number(rawOrderCode);
+    if (!Number.isSafeInteger(orderCode) || orderCode <= 0) {
+      throw new DomainException(400, 'INVALID_ORDER_CODE', 'Invalid payOS orderCode');
+    }
+
+    // payOS sends orderCode=123 when verifying a newly saved Webhook URL.
+    if (orderCode === 123) {
+      return { success: true, verified: true };
+    }
+
+    const topup = await this.store.topupRequest.findUnique({ where: { code: `PAYOS_${orderCode}` } });
+    if (!topup) {
+      return { success: true, ignored: 'ORDER_NOT_FOUND' };
+    }
+
+    const paidAmount = Number(payload.data.amount);
+    if (!Number.isFinite(paidAmount) || !topup.amount.equals(new Prisma.Decimal(paidAmount))) {
+      throw new DomainException(400, 'INVALID_AMOUNT', 'payOS webhook amount mismatch');
+    }
+
+    if (
+      topup.status === TopupStatus.APPROVED ||
+      topup.status === TopupStatus.FAILED ||
+      topup.status === TopupStatus.REJECTED ||
+      topup.status === TopupStatus.EXPIRED
+    ) {
+      return { success: true, alreadyConfirmed: true };
+    }
+
+    const dataCode = String(payload.data.code ?? '00');
+    const paid = payload.code === '00' && dataCode === '00';
+    if (!paid) {
+      return { success: true, ignored: 'NOT_PAID' };
+    }
+
+    const claimed = await this.claimForProcessing(topup.id, topup.status, {
+      vnp_TransactionNo: String(payload.data.reference ?? ''),
+      vnp_BankCode: String(payload.data.counterAccountBankId || 'PAYOS').slice(0, 20),
+      vnp_PayDate: String(payload.data.transactionDateTime ?? '').replace(/\D/g, '').slice(0, 20),
+      vnp_ResponseCode: '00',
+    }, 'PAYOS_SYSTEM');
+
+    if (!claimed) {
+      const current = await this.store.topupRequest.findUnique({ where: { id: topup.id }, select: { status: true } });
+      if (current?.status === TopupStatus.APPROVED) {
+        return { success: true, alreadyConfirmed: true };
+      }
+      throw new DomainException(503, 'TOPUP_PROCESSING', 'Topup is currently being processed');
+    }
+
+    const outcome = await this.creditAndApprove(
+      topup.id,
+      topup.userId,
+      topup.amount.toFixed(2),
+      topup.code,
+      Boolean(claimed.fromPending),
+      'PAYOS_SYSTEM',
+    );
+    if (outcome !== 'approved') {
+      throw new DomainException(503, 'TOPUP_OUTCOME_UNKNOWN', 'Wallet credit pending reconciliation');
+    }
+    return { success: true, status: 'APPROVED' };
+  }
+
   async getTopup(id: string, userId: string) {
-    const topup = await this.store.topupRequest.findUnique({ where: { id } });
+    let topup = await this.store.topupRequest.findUnique({ where: { id } });
     if (!topup) throw new DomainException(404, 'NOT_FOUND', 'Topup request not found');
     if (topup.userId !== userId) throw new DomainException(403, 'FORBIDDEN', 'Access denied');
+
+    if (topup.status === TopupStatus.PENDING && typeof topup.code === 'string' && topup.code.startsWith('PAYOS_') && isPayosTopupConfigured()) {
+      const orderCode = Number(topup.code.slice('PAYOS_'.length));
+      if (Number.isSafeInteger(orderCode) && orderCode > 0) {
+        const info = await this.payosTopupClient.getPaymentLinkInfo(orderCode);
+        if (info?.status === 'PAID' && info.amountPaid >= Number(topup.amount.toFixed(0))) {
+          const tx = info.transactions?.[0];
+          const claimed = await this.claimForProcessing(topup.id, topup.status, {
+            vnp_TransactionNo: String(tx?.reference ?? info.id ?? '').slice(0, 50),
+            vnp_BankCode: String(tx?.counterAccountBankId || 'PAYOS').slice(0, 20),
+            vnp_PayDate: String(tx?.transactionDateTime ?? '').replace(/\D/g, '').slice(0, 20),
+            vnp_ResponseCode: '00',
+          }, 'PAYOS_SYSTEM');
+          if (claimed) {
+            await this.creditAndApprove(topup.id, topup.userId, topup.amount.toFixed(2), topup.code, Boolean(claimed.fromPending), 'PAYOS_SYSTEM');
+            topup = await this.store.topupRequest.findUnique({ where: { id } }) ?? topup;
+          }
+        } else if (info?.status === 'CANCELLED' || info?.status === 'EXPIRED') {
+          const nextStatus = info.status === 'EXPIRED' ? TopupStatus.EXPIRED : TopupStatus.FAILED;
+          const updated = await this.store.topupRequest.updateMany({
+            where: { id: topup.id, status: TopupStatus.PENDING },
+            data: { status: nextStatus },
+          });
+          if (updated.count === 1) {
+            await this.recordAudit(topup.id, {
+              actorId: 'PAYOS_SYSTEM',
+              action: `PAYOS_SYNC_${info.status}`,
+              fromStatus: TopupStatus.PENDING,
+              toStatus: nextStatus,
+            });
+            topup = await this.store.topupRequest.findUnique({ where: { id } }) ?? topup;
+          }
+        }
+      }
+    }
+
     return topup;
   }
 
@@ -393,7 +596,8 @@ export class TopupService {
   private async claimForProcessing(
     topupId: string,
     previousStatus: TopupStatus,
-    params: VnpayParams
+    params: VnpayParams,
+    actorId = 'VNPAY_SYSTEM'
   ): Promise<{ fromPending: boolean } | null> {
     const leaseCutoff = new Date(Date.now() - PROCESSING_LEASE_MS);
     const updated = await this.store.$executeRaw`
@@ -413,8 +617,8 @@ export class TopupService {
       await this.store.topupAuditLog.create({
         data: {
           topupRequestId: topupId,
-          actorId: 'VNPAY_SYSTEM',
-          action: 'VNPAY_IPN_ACCEPTED',
+          actorId,
+          action: actorId === 'PAYOS_SYSTEM' ? 'PAYOS_WEBHOOK_ACCEPTED' : 'VNPAY_IPN_ACCEPTED',
           fromStatus: TopupStatus.PENDING,
           toStatus: TopupStatus.PROCESSING,
         }
@@ -457,7 +661,12 @@ export class TopupService {
       if (updated.count !== 1 && !result.replayed) return 'unknown';
       await this.recordAudit(topupId, {
         actorId,
-        action: actorId === 'VNPAY_SYSTEM' ? 'VNPAY_IPN_SUCCESS' : 'MANUAL_APPROVE_SUCCESS',
+        action:
+          actorId === 'VNPAY_SYSTEM'
+            ? 'VNPAY_IPN_SUCCESS'
+            : actorId === 'PAYOS_SYSTEM'
+              ? 'PAYOS_WEBHOOK_SUCCESS'
+              : 'MANUAL_APPROVE_SUCCESS',
         fromStatus: TopupStatus.PROCESSING,
         toStatus: TopupStatus.APPROVED,
         reason: result.replayed ? 'wallet credit replayed (already applied)' : undefined,

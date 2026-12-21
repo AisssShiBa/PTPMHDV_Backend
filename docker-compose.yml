@@ -317,6 +317,17 @@ services:
       - VNP_URL=${VNP_URL:-}
       - VNP_RETURN_URL=${VNP_RETURN_URL:-}
       - VNP_IPN_URL=${VNP_IPN_URL:-}
+      - TOPUP_PROVIDER=${TOPUP_PROVIDER:-vnpay}
+      - PAYOS_API_URL=${PAYOS_API_URL:-https://api-merchant.payos.vn}
+      - PAYOS_CLIENT_ID=${PAYOS_CLIENT_ID:-}
+      - PAYOS_API_KEY=${PAYOS_API_KEY:-}
+      - PAYOS_CHECKSUM_KEY=${PAYOS_CHECKSUM_KEY:-}
+      - PAYOS_RETURN_URL=${PAYOS_RETURN_URL:-}
+      - PAYOS_CANCEL_URL=${PAYOS_CANCEL_URL:-}
+      - PAYOUT_PROVIDER=${PAYOUT_PROVIDER:-mock}
+      - PAYOS_PAYOUT_CLIENT_ID=${PAYOS_PAYOUT_CLIENT_ID:-}
+      - PAYOS_PAYOUT_API_KEY=${PAYOS_PAYOUT_API_KEY:-}
+      - PAYOS_PAYOUT_CHECKSUM_KEY=${PAYOS_PAYOUT_CHECKSUM_KEY:-}
       # Stand-in payout bank. Off by default and refused outright when
       # NODE_ENV=production, which this file pins, so a stray flag cannot fake
       # a bank transfer here. Only an isolated stack that also overrides
