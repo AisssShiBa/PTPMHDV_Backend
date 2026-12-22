@@ -10,15 +10,25 @@ const topupService = new TopupService();
 export const createTopup = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const userId = req.auth!.userId;   // ← từ req.auth (finvault-internal-auth)
-        const { amount } = req.body;
+        const { amount, provider } = req.body;
 
         let ipAddr = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
         if (typeof ipAddr !== 'string' || ipAddr.includes(':')) {
             ipAddr = '127.0.0.1'; // VNPAY sandbox thường reject IPv6
         }
 
-        const result = await topupService.createTopup(userId, amount, ipAddr as string, req.get('Idempotency-Key'));
+        const result = await topupService.createTopup(userId, amount, ipAddr as string, req.get('Idempotency-Key'), provider);
         res.status(201).json({ success: true, data: result });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const payosWebhook = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        // Route công khai — xác thực bằng HMAC-SHA256 signature trong TopupService.handlePayosWebhook.
+        const result = await topupService.handlePayosWebhook(req.body);
+        res.status(200).json(result);
     } catch (error) {
         next(error);
     }

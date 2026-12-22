@@ -4,7 +4,11 @@ import { prisma } from '../../utils/prisma';
 import { DomainException } from '../../utils/domain.exception';
 import { WalletClient } from '../../clients/wallet.client';
 import type { TransactionTokenPayload } from '../../middlewares/transactionToken';
-import { PayoutClient } from '../clients/payout.client';
+import {
+  formatPayoutDestination,
+  parsePayoutDestination,
+  PayoutClient,
+} from '../clients/payout.client';
 import { cashoutCompletedEvent, cashoutFailedEvent } from '../events/cashout.events';
 
 const transactionOptions = { maxWait: 15000, timeout: 25000 };
@@ -61,6 +65,8 @@ export type CreateCashOutInput = {
   idempotencyKey: string;
   amount: string;
   destination?: string;
+  bankBin?: string;
+  accountNumber?: string;
 };
 
 export class CashOutService {
@@ -78,7 +84,10 @@ export class CashOutService {
     if (!amount.isInteger() || amount.isZero() || amount.isNegative()) {
       throw new DomainException(400, 'INVALID_AMOUNT', 'Amount must be a positive whole VND value');
     }
-    const destination = input.destination?.trim() || null;
+    const destination =
+      input.bankBin && input.accountNumber
+        ? formatPayoutDestination(input.bankBin, input.accountNumber)
+        : input.destination?.trim() || null;
     // hash lại dữ liệu kèm số tiền.
     // tránh người dùng gọi idempotencyKey cũng nhưng lại đổi số tiền khác.
     const hash = requestHash(amount, destination);
@@ -133,7 +142,7 @@ export class CashOutService {
       // Nhà cung cấp sẽ từ chối chạy nếu chưa cấu hình ngân hàng; cần báo
       // lỗi trước khi tiêu thụ token để người dùng không bị kẹt với một đơn
       // hàng chết.
-      this.payout.assertConfigured();
+      this.payout.assertConfigured(parsePayoutDestination(cashOut.destination));
 
       await tx.usedTransactionToken.create({ data: { jti: token.jti, paymentId: id, userId } });
       await tx.cashOut.update({
@@ -260,7 +269,11 @@ export class CashOutService {
     }
     let outcome;
     try {
-      outcome = await this.payout.payout(cashOut.providerRef, cashOut.amount.toFixed(0));
+      outcome = await this.payout.payout(
+        cashOut.providerRef,
+        cashOut.amount.toFixed(0),
+        parsePayoutDestination(cashOut.destination),
+      );
     } catch (error) {
       console.error('[CashOut] Payout call failed; provider state unknown', {
         id: cashOut.id,

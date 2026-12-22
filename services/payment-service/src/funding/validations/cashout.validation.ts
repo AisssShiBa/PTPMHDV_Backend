@@ -16,12 +16,25 @@ export const createCashOutSchema = z.object({
         .max(255, "Header 'Idempotency-Key' tối đa 255 ký tự"),
     })
     .passthrough(),
-  body: z.object({
-    amount: amountSchema,
-    // Optional on purpose: the payout destination contract is not settled yet,
-    // so the endpoint must not invent a mandatory field.
-    destination: z.string().max(255).optional(),
-  }),
+  body: z
+    .object({
+      amount: amountSchema,
+      destination: z.string().max(255).optional(),
+      bankBin: z
+        .string()
+        .trim()
+        .regex(/^\d{6}$/, 'Mã BIN ngân hàng phải gồm đúng 6 chữ số')
+        .optional(),
+      accountNumber: z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9]{4,30}$/, 'Số tài khoản nhận không hợp lệ')
+        .optional(),
+    })
+    .refine(
+      (data) => Boolean(data.bankBin) === Boolean(data.accountNumber),
+      'Cần cung cấp đầy đủ mã ngân hàng và số tài khoản nhận',
+    ),
 });
 
 export const cashOutParamSchema = z.object({

@@ -40,6 +40,8 @@ export const create = async (req: Request, res: Response) => {
     idempotencyKey: idempotencyKey(req),
     amount: req.body.amount,
     destination: req.body.destination,
+    bankBin: req.body.bankBin,
+    accountNumber: req.body.accountNumber,
   });
   res.status(201).json({ success: true, data: view({ ...cashOut, replayed }) });
 };
