@@ -9,6 +9,14 @@ import * as crypto from 'crypto';
 import { WalletClient } from '../clients/wallet.client';
 import { MerchantClient } from '../clients/merchant.client';
 import { drainOutbox } from '../jobs/outbox.job';
+import {
+  consumeReservedVoucherInTx,
+  createVoucherException,
+  formatVndDecimal,
+  releaseReservedVoucherInTx,
+  reserveUserVoucherInTx,
+  VOUCHER_ERROR_CODES,
+} from './voucher.service';
 
 export interface CheckoutDto {
   userId: string;
@@ -19,6 +27,7 @@ export interface CheckoutDto {
   destinationOwnerType?: string;
   callbackTopic: string;
   idempotencyKey: string;
+  voucherCode?: string;
 }
 
 function triggerOutboxDrain(): void {
@@ -46,8 +55,18 @@ export class PaymentService {
       );
     }
 
+    const normalizedVoucherCode = dto.voucherCode?.trim()
+      ? dto.voucherCode.trim().toUpperCase()
+      : undefined;
+
     // Kiểm loại giao dịch
     if (dto.type === PaymentType.WALLET_TRANSFER) {
+      if (normalizedVoucherCode) {
+        throw createVoucherException(
+          VOUCHER_ERROR_CODES.VOUCHER_NOT_APPLICABLE,
+          'Voucher không áp dụng cho giao dịch chuyển tiền P2P.'
+        );
+      }
       // Kiểm tra người nhận 
       if (!destUserId) throw new DomainException(400, 'DESTINATION_REQUIRED', 'A destination wallet is required');
       // Chuyển giao toàn bộ cho P2P checkout
@@ -70,7 +89,8 @@ export class PaymentService {
 
 
     // Băng thông tin nội bộ nội dung đơn hàng tránh trường hợp client dùng lại idempotencyKey cũ nhưng thay đổi số tiền.
-    const hashData = `${dto.amount}|${dto.type}|${dto.referenceId || ''}|${destUserId || ''}|${dto.callbackTopic}`;
+    const baseHashData = `${dto.amount}|${dto.type}|${dto.referenceId || ''}|${destUserId || ''}|${dto.callbackTopic}`;
+    const hashData = normalizedVoucherCode ? `${baseHashData}|VOUCHER:${normalizedVoucherCode}` : baseHashData;
     const requestHash = crypto.createHash('sha256').update(hashData).digest('hex');
 
     const paymentId = randomUUID();
@@ -82,32 +102,76 @@ export class PaymentService {
 
     // 1. Thử tranh khóa (Acquire Lock) bằng cách CREATE thẳng
     try {
-      payment = await prisma.payment.create({
-        data: {
-          id: paymentId,
-          userId: dto.userId,
-          amount: dto.amount,
-          type: dto.type,
-          referenceId: dto.referenceId || '',
-          destinationUserId: destUserId || null,
-          destinationOwnerType: destOwnerType || null,
-          callbackTopic: dto.callbackTopic,
-          idempotencyKey: dto.idempotencyKey,
-          requestHash,
-          idempotencyStatus: IdempotencyStatus.PROCESSING,
-          idempotencyExpiresAt,
-          status: PaymentStatus.PENDING,
-          holdId: holdId,
-          holdExpiresAt: holdExpiresAt,
-          histories: {
-            create: {
-              id: randomUUID(),
-              toStatus: PaymentStatus.PENDING,
-              note: 'Payment checkout created in PROCESSING state',
+      if (normalizedVoucherCode) {
+        payment = await prisma.$transaction(async (tx) => {
+          const reserved = await reserveUserVoucherInTx(tx, {
+            userId: dto.userId,
+            voucherCode: normalizedVoucherCode,
+            paymentId,
+            paymentType: dto.type,
+            amount: dto.amount.toString(),
+          });
+          const effectiveHoldId = BigInt(reserved.finalAmount) > 0n ? holdId : null;
+
+          return await tx.payment.create({
+            data: {
+              id: paymentId,
+              userId: dto.userId,
+              amount: reserved.finalAmount,
+              originalAmount: reserved.originalAmount,
+              discountAmount: reserved.discountAmount,
+              voucherCode: reserved.voucherCode,
+              userVoucherId: reserved.userVoucherId,
+              type: dto.type,
+              referenceId: dto.referenceId || '',
+              destinationUserId: destUserId || null,
+              destinationOwnerType: destOwnerType || null,
+              callbackTopic: dto.callbackTopic,
+              idempotencyKey: dto.idempotencyKey,
+              requestHash,
+              idempotencyStatus: IdempotencyStatus.PROCESSING,
+              idempotencyExpiresAt,
+              status: PaymentStatus.PENDING,
+              holdId: effectiveHoldId,
+              holdExpiresAt: holdExpiresAt,
+              histories: {
+                create: {
+                  id: randomUUID(),
+                  toStatus: PaymentStatus.PENDING,
+                  note: 'Payment checkout created in PROCESSING state',
+                }
+              }
+            }
+          });
+        });
+      } else {
+        payment = await prisma.payment.create({
+          data: {
+            id: paymentId,
+            userId: dto.userId,
+            amount: dto.amount,
+            type: dto.type,
+            referenceId: dto.referenceId || '',
+            destinationUserId: destUserId || null,
+            destinationOwnerType: destOwnerType || null,
+            callbackTopic: dto.callbackTopic,
+            idempotencyKey: dto.idempotencyKey,
+            requestHash,
+            idempotencyStatus: IdempotencyStatus.PROCESSING,
+            idempotencyExpiresAt,
+            status: PaymentStatus.PENDING,
+            holdId: holdId,
+            holdExpiresAt: holdExpiresAt,
+            histories: {
+              create: {
+                id: randomUUID(),
+                toStatus: PaymentStatus.PENDING,
+                note: 'Payment checkout created in PROCESSING state',
+              }
             }
           }
-        }
-      });
+        });
+      }
     } catch (err: any) {
       if (err.code === 'P2002') { // Lỗi Unique Constraint (Idempotency Key đã tồn tại)
         const existing = await prisma.payment.findUnique({
@@ -135,20 +199,64 @@ export class PaymentService {
         // Nếu đơn truóc đó bị FAILED => Cho phép thử lại.
         if (existing.idempotencyStatus === IdempotencyStatus.FAILED) {
           // Retry an toàn
-          const updateRes = await prisma.payment.updateMany({
-            where: { id: existing.id, idempotencyStatus: IdempotencyStatus.FAILED },
-            data: {
-              idempotencyStatus: IdempotencyStatus.PROCESSING, // Cập nhật lại thành PROCESSING và cấp holdId mới.
-              requestHash,
-              holdId,
-              holdExpiresAt,
-              idempotencyExpiresAt
+          if (normalizedVoucherCode) {
+            payment = await prisma.$transaction(async (tx) => {
+              const reserved = await reserveUserVoucherInTx(tx, {
+                userId: dto.userId,
+                voucherCode: normalizedVoucherCode,
+                paymentId: existing.id,
+                paymentType: dto.type,
+                amount: dto.amount.toString(),
+              });
+              const effectiveHoldId = BigInt(reserved.finalAmount) > 0n ? holdId : null;
+              const updateRes = await tx.payment.updateMany({
+                where: { id: existing.id, idempotencyStatus: IdempotencyStatus.FAILED },
+                data: {
+                  idempotencyStatus: IdempotencyStatus.PROCESSING,
+                  status: PaymentStatus.PENDING,
+                  amount: reserved.finalAmount,
+                  originalAmount: reserved.originalAmount,
+                  discountAmount: reserved.discountAmount,
+                  voucherCode: reserved.voucherCode,
+                  userVoucherId: reserved.userVoucherId,
+                  requestHash,
+                  holdId: effectiveHoldId,
+                  holdExpiresAt,
+                  idempotencyExpiresAt
+                }
+              });
+              if (updateRes.count === 0) {
+                throw new DomainException(409, 'IDEMPOTENCY_REQUEST_IN_PROGRESS', 'Request in progress by another thread.');
+              }
+              return {
+                ...existing,
+                idempotencyStatus: IdempotencyStatus.PROCESSING,
+                status: PaymentStatus.PENDING,
+                amount: reserved.finalAmount,
+                originalAmount: reserved.originalAmount,
+                discountAmount: reserved.discountAmount,
+                voucherCode: reserved.voucherCode,
+                userVoucherId: reserved.userVoucherId,
+                holdId: effectiveHoldId,
+                holdExpiresAt,
+              };
+            });
+          } else {
+            const updateRes = await prisma.payment.updateMany({
+              where: { id: existing.id, idempotencyStatus: IdempotencyStatus.FAILED },
+              data: {
+                idempotencyStatus: IdempotencyStatus.PROCESSING, // Cập nhật lại thành PROCESSING và cấp holdId mới.
+                requestHash,
+                holdId,
+                holdExpiresAt,
+                idempotencyExpiresAt
+              }
+            });
+            if (updateRes.count === 0) {
+              throw new DomainException(409, 'IDEMPOTENCY_REQUEST_IN_PROGRESS', 'Request in progress by another thread.');
             }
-          });
-          if (updateRes.count === 0) {
-            throw new DomainException(409, 'IDEMPOTENCY_REQUEST_IN_PROGRESS', 'Request in progress by another thread.');
+            payment = { ...existing, idempotencyStatus: IdempotencyStatus.PROCESSING, holdId, holdExpiresAt };
           }
-          payment = { ...existing, idempotencyStatus: IdempotencyStatus.PROCESSING, holdId, holdExpiresAt };
         }
       } else {
         throw err;
@@ -156,24 +264,43 @@ export class PaymentService {
     }
 
     // 2. Chạy nghiệp vụ Side-effect (Call sang Wallet Service)
-    let holdSucceeded = false;
-    try {
-      const destinationUserId = payment.destinationUserId || undefined;
-      const destinationOwnerType = payment.destinationOwnerType || (destinationUserId ? 'USER' : undefined);
-      await this.walletClient.createHold(dto.userId, dto.amount.toString(), payment.holdId!, payment.holdExpiresAt!.toISOString(), destinationUserId, destinationOwnerType);
-      holdSucceeded = true;
-    } catch (err: any) {
-      // Nếu hold xịt, nhả khóa về FAILED cho phép retry
-      await prisma.payment.update({
-        where: { id: payment.id! },
-        data: {
-          idempotencyStatus: IdempotencyStatus.FAILED,
-          status: PaymentStatus.FAILED,
-          failureReason: 'Hold failed: ' + (err.message || 'Unknown')
+    const holdAmountStr = formatVndDecimal(payment.amount) ?? payment.amount.toString();
+    const shouldHoldWallet = Boolean(payment.holdId) && BigInt(holdAmountStr) > 0n;
+    if (shouldHoldWallet) {
+      try {
+        const destinationUserId = payment.destinationUserId || undefined;
+        const destinationOwnerType = payment.destinationOwnerType || (destinationUserId ? 'USER' : undefined);
+        await this.walletClient.createHold(dto.userId, holdAmountStr, payment.holdId!, payment.holdExpiresAt!.toISOString(), destinationUserId, destinationOwnerType);
+      } catch (err: any) {
+        // Nếu hold xịt, nhả khóa về FAILED cho phép retry và nhả voucher nếu có
+        if (payment.userVoucherId) {
+          await prisma.$transaction(async (tx) => {
+            await tx.payment.update({
+              where: { id: payment.id! },
+              data: {
+                idempotencyStatus: IdempotencyStatus.FAILED,
+                status: PaymentStatus.FAILED,
+                failureReason: 'Hold failed: ' + (err.message || 'Unknown')
+              }
+            });
+            await releaseReservedVoucherInTx(tx, {
+              userVoucherId: payment.userVoucherId,
+              paymentId: payment.id!,
+            });
+          });
+        } else {
+          await prisma.payment.update({
+            where: { id: payment.id! },
+            data: {
+              idempotencyStatus: IdempotencyStatus.FAILED,
+              status: PaymentStatus.FAILED,
+              failureReason: 'Hold failed: ' + (err.message || 'Unknown')
+            }
+          });
         }
-      });
-      if (err instanceof DomainException) throw err;
-      throw new DomainException(500, 'INTERNAL_ERROR', 'Failed to communicate with wallet service for hold');
+        if (err instanceof DomainException) throw err;
+        throw new DomainException(500, 'INTERNAL_ERROR', 'Failed to communicate with wallet service for hold');
+      }
     }
 
     // 3. Hoàn tất Idempotency Lock

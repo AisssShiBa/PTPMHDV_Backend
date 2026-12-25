@@ -23,6 +23,7 @@ export const checkoutSchema = z.object({
     destinationOwnerType: z.enum(['USER', 'MERCHANT', 'SYSTEM']).optional().default('USER'),
     callbackTopic: z.string().max(100).optional().default('finvault.events'),
     idempotencyKey: z.string().min(1).max(255).optional(),
+    voucherCode: z.string().trim().min(1).max(50).optional(),
   }),
 });
 
@@ -117,5 +118,6 @@ export const merchantCheckoutSchema = z.object({
         message: "amount phải là chuỗi số nguyên dương VND (tối đa 18 chữ số nguyên, tùy chọn .00)"
       }),
     note: z.string().max(255).optional(),
+    voucherCode: z.string().trim().min(1).max(50).optional(),
   }).strict(),
 });
