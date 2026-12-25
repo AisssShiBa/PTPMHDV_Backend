@@ -113,3 +113,27 @@ model Bill {
   @@index([provider, customerCode, status])
   @@map("bills")
 }
+
+model TravelBooking {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  paymentId      String   @unique @map("payment_id")
+  bookingCode    String   @unique @map("booking_code")
+  kind           String
+  operator       String
+  routeCode      String   @map("route_code")
+  fromLocation   String   @map("from_location")
+  toLocation     String   @map("to_location")
+  departDate     String   @map("depart_date")
+  departTime     String   @map("depart_time")
+  arriveTime     String   @map("arrive_time")
+  passengerName  String   @map("passenger_name")
+  passengerPhone String   @map("passenger_phone")
+  seatOrClass    String   @map("seat_or_class")
+  amount         Decimal  @db.Decimal(20, 2)
+  bookedAt       DateTime @default(now()) @map("booked_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("travel_bookings")
+}
