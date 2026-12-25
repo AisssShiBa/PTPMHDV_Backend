@@ -70,9 +70,14 @@ model Payment {
   holdExpiresAt  DateTime?        @db.Timestamp()
   workerLeaseUntil     DateTime?          @db.Timestamp(3)
   attempt              Int                @default(0)
+  originalAmount       Decimal?           @db.Decimal(20, 2)
+  discountAmount       Decimal?           @db.Decimal(20, 2)
+  voucherCode          String?            @db.VarChar(50)
+  userVoucherId        String?            @db.Uuid
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   histories      PaymentHistory[]
+  userVoucher    UserVoucher?       @relation(fields: [userVoucherId], references: [id], onDelete: SetNull)
 
   @@index([userId, createdAt])
   @@index([status])
@@ -80,6 +85,7 @@ model Payment {
   @@index([workflow, workerLeaseUntil])
   @@unique([userId, idempotencyKey])
   @@index([idempotencyExpiresAt])
+  @@index([userVoucherId])
 }
 
 model PaymentHistory {
@@ -242,4 +248,60 @@ model MockPayout {
   updatedAt       DateTime         @updatedAt
 
   @@index([result])
+}
+
+enum VoucherDiscountType {
+  FIXED
+  PERCENT
+}
+
+enum VoucherStatus {
+  ACTIVE
+  PAUSED
+}
+
+enum UserVoucherStatus {
+  CLAIMED
+  RESERVED
+  USED
+  EXPIRED
+}
+
+model Voucher {
+  id                String              @id @default(uuid()) @db.Uuid
+  code              String              @unique @db.VarChar(50)
+  title             String              @db.VarChar(255)
+  discountType      VoucherDiscountType
+  discountValue     Decimal             @db.Decimal(20, 2)
+  maxDiscountAmount Decimal?            @db.Decimal(20, 2)
+  minOrderAmount    Decimal             @default(0) @db.Decimal(20, 2)
+  applicableTypes   String[]
+  totalQuota        Int
+  usedCount         Int                 @default(0)
+  perUserLimit      Int                 @default(1)
+  startAt           DateTime            @db.Timestamp(3)
+  endAt             DateTime            @db.Timestamp(3)
+  status            VoucherStatus       @default(ACTIVE)
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  userVouchers      UserVoucher[]
+
+  @@index([status, startAt, endAt])
+}
+
+model UserVoucher {
+  id        String            @id @default(uuid()) @db.Uuid
+  userId    String            @db.VarChar(50)
+  voucherId String            @db.Uuid
+  status    UserVoucherStatus @default(CLAIMED)
+  paymentId String?           @db.Uuid
+  claimedAt DateTime          @default(now())
+  usedAt    DateTime?         @db.Timestamp(3)
+  updatedAt DateTime          @updatedAt
+  voucher   Voucher           @relation(fields: [voucherId], references: [id], onDelete: Restrict)
+  payments  Payment[]
+
+  @@index([userId, status])
+  @@index([voucherId, userId])
+  @@index([paymentId])
 }
