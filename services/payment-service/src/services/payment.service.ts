@@ -383,6 +383,12 @@ export class PaymentService {
             status: OutboxEventStatus.PENDING,
           }
         });
+        if (payment.userVoucherId) {
+          await releaseReservedVoucherInTx(tx, {
+            userVoucherId: payment.userVoucherId,
+            paymentId: payment.id,
+          });
+        }
       });
       triggerOutboxDrain();
       throw new DomainException(410, 'PAYMENT_EXPIRED', 'Hold has expired, please checkout again');
@@ -426,6 +432,12 @@ export class PaymentService {
               status: OutboxEventStatus.PENDING,
             },
           });
+          if (payment.userVoucherId) {
+            await releaseReservedVoucherInTx(tx, {
+              userVoucherId: payment.userVoucherId,
+              paymentId: payment.id,
+            });
+          }
         });
         triggerOutboxDrain();
         throw new DomainException(409, 'MERCHANT_NOT_ACTIVE', 'Cửa hàng hiện không hoạt động hoặc đã bị từ chối.');
@@ -494,12 +506,14 @@ export class PaymentService {
       }
     }
 
-    // 6. Gọi captureHold (lũy đẳng theo referenceId)
+    // 6. Gọi captureHold (lũy đẳng theo referenceId); bỏ qua nếu finalAmount = 0 (holdId === null)
     try {
-      // Gọi API trừ tiền, chuyển tiền từ đóng băng sang trừ thật.
-      await this.walletClient.captureHold(payment.userId, payment.holdId);
+      if (payment.holdId) {
+        // Gọi API trừ tiền, chuyển tiền từ đóng băng sang trừ thật.
+        await this.walletClient.captureHold(payment.userId, payment.holdId);
+      }
 
-      // Capture thành công -> chuyển sang SUCCESS, ghi outbox event PAYMENT_SUCCESS
+      // Capture thành công -> chuyển sang SUCCESS, tiêu thụ voucher (nếu có), ghi outbox event PAYMENT_SUCCESS
       const completed = await prisma.$transaction(async (tx) => {
         const updated = await tx.payment.update({
           where: { id },
@@ -510,11 +524,18 @@ export class PaymentService {
                 id: randomUUID(),
                 fromStatus: PaymentStatus.PROCESSING,
                 toStatus: PaymentStatus.SUCCESS,
-                note: 'Wallet capture successful',
+                note: payment.holdId ? 'Wallet capture successful' : 'Zero-amount payment confirmed via voucher',
               }
             }
           }
         });
+
+        if (payment.userVoucherId) {
+          await consumeReservedVoucherInTx(tx, {
+            userVoucherId: payment.userVoucherId,
+            paymentId: payment.id,
+          });
+        }
 
         // Tạo sự kiện và đẩy lên Event
         await tx.outboxEvent.create({
@@ -583,6 +604,12 @@ export class PaymentService {
               status: OutboxEventStatus.PENDING,
             }
           });
+          if (payment.userVoucherId) {
+            await releaseReservedVoucherInTx(tx, {
+              userVoucherId: payment.userVoucherId,
+              paymentId: payment.id,
+            });
+          }
         });
 
         triggerOutboxDrain();
@@ -627,6 +654,12 @@ export class PaymentService {
               status: OutboxEventStatus.PENDING,
             }
           });
+          if (payment.userVoucherId) {
+            await releaseReservedVoucherInTx(tx, {
+              userVoucherId: payment.userVoucherId,
+              paymentId: payment.id,
+            });
+          }
         });
 
         triggerOutboxDrain();
@@ -701,6 +734,12 @@ export class PaymentService {
             status: OutboxEventStatus.PENDING,
           }
         });
+        if (payment.userVoucherId) {
+          await releaseReservedVoucherInTx(tx, {
+            userVoucherId: payment.userVoucherId,
+            paymentId: payment.id,
+          });
+        }
       });
       triggerOutboxDrain();
       throw new DomainException(410, 'PAYMENT_EXPIRED', 'Hold has expired, please checkout again');
@@ -725,8 +764,10 @@ export class PaymentService {
     }
 
     try {
-      // Gọi API sang wallet service
-      await this.walletClient.captureHold(payment.userId, payment.holdId);
+      // Gọi API sang wallet service (bỏ qua nếu finalAmount = 0 / holdId === null)
+      if (payment.holdId) {
+        await this.walletClient.captureHold(payment.userId, payment.holdId);
+      }
 
       const completed = await prisma.$transaction(async (tx) => {
         // update trạng thái đơn hàng thành công.
@@ -739,11 +780,18 @@ export class PaymentService {
                 id: randomUUID(),
                 fromStatus: PaymentStatus.PROCESSING,
                 toStatus: PaymentStatus.SUCCESS,
-                note: 'Internal wallet capture successful',
+                note: payment.holdId ? 'Internal wallet capture successful' : 'Zero-amount internal payment confirmed via voucher',
               }
             }
           }
         });
+
+        if (payment.userVoucherId) {
+          await consumeReservedVoucherInTx(tx, {
+            userVoucherId: payment.userVoucherId,
+            paymentId: payment.id,
+          });
+        }
 
         // tạo sự kiện đơn hàng thành công
         await tx.outboxEvent.create({
@@ -807,6 +855,12 @@ export class PaymentService {
               status: OutboxEventStatus.PENDING,
             }
           });
+          if (payment.userVoucherId) {
+            await releaseReservedVoucherInTx(tx, {
+              userVoucherId: payment.userVoucherId,
+              paymentId: payment.id,
+            });
+          }
         });
 
         triggerOutboxDrain();
@@ -849,6 +903,12 @@ export class PaymentService {
               status: OutboxEventStatus.PENDING,
             }
           });
+          if (payment.userVoucherId) {
+            await releaseReservedVoucherInTx(tx, {
+              userVoucherId: payment.userVoucherId,
+              paymentId: payment.id,
+            });
+          }
         });
 
         triggerOutboxDrain();
@@ -957,8 +1017,8 @@ export class PaymentService {
     const payment = await prisma.payment.findUnique({ where: { id } });
     if (!payment) throw new DomainException(404, 'NOT_FOUND', 'Payment not found');
     
-    // Kiểm tra loại này có phải là WALLET_TRANSFER không ?
-    if (payment.type === PaymentType.WALLET_TRANSFER) {
+    // Kiểm tra loại này có phải là P2P (WALLET_TRANSFER không phải MERCHANT) không ?
+    if (payment.type === PaymentType.WALLET_TRANSFER && payment.destinationOwnerType !== 'MERCHANT') {
       const result = await new P2pService(this.walletClient).cancel(id, requesterRole === 'ADMIN' ? undefined : requesterId);
       triggerOutboxDrain();
       return result;
@@ -978,20 +1038,38 @@ export class PaymentService {
       await this.walletClient.releaseHold(payment.userId, payment.holdId);
     }
 
-    // Cập nhật trạng thái và ghi log lịch sử giao dịch
-    return await prisma.payment.update({
-      where: { id },
-      data: {
-        status: PaymentStatus.CANCELLED,
-        histories: {
-          create: {
-            id: randomUUID(),
-            fromStatus: PaymentStatus.PENDING,
-            toStatus: PaymentStatus.CANCELLED,
-            note: requesterRole === 'ADMIN' && payment.userId !== requesterId ? 'Admin cancelled and hold released' : 'User cancelled and hold released',
-          }
-        }
+    // Cập nhật có điều kiện PENDING -> CANCELLED, ghi lịch sử và nhả voucher (nếu có)
+    return await prisma.$transaction(async (tx) => {
+      const updateRes = await tx.payment.updateMany({
+        where: { id, status: PaymentStatus.PENDING },
+        data: { status: PaymentStatus.CANCELLED },
+      });
+
+      if (updateRes.count !== 1) {
+        throw new DomainException(409, 'CONFLICT', 'Payment is no longer in PENDING status. Cannot cancel.');
       }
+
+      await tx.paymentHistory.create({
+        data: {
+          id: randomUUID(),
+          paymentId: id,
+          fromStatus: PaymentStatus.PENDING,
+          toStatus: PaymentStatus.CANCELLED,
+          note:
+            requesterRole === 'ADMIN' && payment.userId !== requesterId
+              ? 'Admin cancelled and hold released'
+              : 'User cancelled and hold released',
+        },
+      });
+
+      if (payment.userVoucherId) {
+        await releaseReservedVoucherInTx(tx, {
+          userVoucherId: payment.userVoucherId,
+          paymentId: payment.id,
+        });
+      }
+
+      return await tx.payment.findUnique({ where: { id } });
     });
   }
 
