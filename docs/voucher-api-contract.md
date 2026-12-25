@@ -1,7 +1,7 @@
 # Hợp đồng API Hệ thống Voucher FinVault (FE ↔ BE)
 
 > **Ngày chốt thống nhất:** 2026-12-25 (thống nhất giữa Backend và Frontend — Đạt)  
-> **Trạng thái hiện tại:** Đợt 1 (`BE-01`, `BE-02`, `BE-03`, `BE-09`) đã hoàn tất phần Model DB, Migration, Service tính giảm giá/kiểm tra điều kiện và Proxy trên API Gateway. Các controller/endpoint runtime sẽ được mở trong Đợt 2 (`BE-04`, `BE-05`, `BE-06`, `BE-07`, `BE-08`).
+> **Trạng thái hiện tại:** Đợt 1 (`BE-01`, `BE-02`, `BE-03`, `BE-09`) và Đợt 2 (`BE-04`, `BE-06`, `BE-07`) đã hoàn tất phần Model DB, Migration, Service, API User `/api/vouchers/*`, tích hợp checkout/hold `finalAmount` và vòng đời `RESERVED -> USED / CLAIMED / EXPIRED`. Các phần còn lại (`BE-05` Admin API, `BE-08` Utilities, `BE-10` Seed/Race, `BE-11` Notification) sẽ triển khai ở Đợt 3–5.
 
 ---
 
@@ -70,11 +70,12 @@ Quy ước đặc biệt:
 
 ---
 
-## 4. Đặc tả Endpoint (Dự kiến triển khai đầy đủ ở Đợt 2)
+## 4. Đặc tả Endpoint
 
-### 4.1. Nhóm User (`/api/vouchers`)
+### 4.1. Nhóm User (`/api/vouchers`) — Đã triển khai ở Đợt 2 (`BE-04`)
 
 #### 1) `GET /api/vouchers` — Danh sách voucher đang mở để thu thập
+- **Query tùy chọn:** `paymentType` (lọc theo loại giao dịch; truyền `WALLET_TRANSFER` trả mảng rỗng `[]`).
 - **Response `200`:**
 ```json
 {
@@ -91,18 +92,24 @@ Quy ước đặc biệt:
       "applicableTypes": ["MERCHANT_QR"],
       "totalQuota": 500,
       "usedCount": 120,
+      "remainingQuota": 380,
       "perUserLimit": 1,
       "startAt": "2026-12-01T00:00:00.000Z",
       "endAt": "2026-12-31T23:59:59.000Z",
       "status": "ACTIVE",
-      "claimed": false
+      "isClaimedByMe": false,
+      "claimedCountByMe": 0
     }
   ]
 }
 ```
 
-#### 2) `POST /api/vouchers/:id/claim` (hoặc `POST /api/vouchers/claim` theo code) — Thu thập voucher vào ví voucher cá nhân
-- **Response `201`:** Trả về bản ghi `UserVoucher` (`status: "CLAIMED"`).
+#### 2) `POST /api/vouchers/:code/claim` — Thu thập voucher vào ví voucher cá nhân
+- **Param:** `code` (chuẩn hóa `trim().toUpperCase()`).
+- **Quy tắc đếm quota & `perUserLimit` (trong `$transaction` khóa `FOR UPDATE`):**
+  - Tổng số `UserVoucher` có trạng thái `CLAIMED | RESERVED | USED` `>= totalQuota` (hoặc `usedCount >= totalQuota`) -> `409 VOUCHER_OUT_OF_QUOTA`.
+  - Tổng **mọi** bản ghi `UserVoucher` của `(userId, voucherId)` (kể cả `USED`/`EXPIRED`) `>= perUserLimit` -> `409 VOUCHER_ALREADY_CLAIMED`.
+- **Response `201`:** Trả về bản ghi `UserVoucher` (`status: "CLAIMED"`) kèm thông tin `voucher`.
 - **Lỗi có thể gặp:** `404 VOUCHER_NOT_FOUND`, `400 VOUCHER_EXPIRED`, `400 VOUCHER_NOT_APPLICABLE` (nếu `PAUSED`), `409 VOUCHER_OUT_OF_QUOTA`, `409 VOUCHER_ALREADY_CLAIMED`.
 
 #### 3) `GET /api/vouchers/me` — Danh sách voucher trong ví của người dùng
@@ -167,8 +174,9 @@ Quy ước đặc biệt:
   "endAt": "2027-01-31T23:59:59.000Z"
 }
 ```
-#### 3) `PATCH /api/admin/vouchers/:id` — Cập nhật thông tin hoặc tạm dừng/kích hoạt (`status: "ACTIVE" | "PAUSED"`, `totalQuota`, `endAt`)
-#### 4) `GET /api/admin/vouchers/:id` — Chi tiết voucher kèm thống kê lượt thu thập / giữ chỗ / đã sử dụng.
+#### 3) `PATCH /api/admin/vouchers/:id/status` — Tạm dừng hoặc kích hoạt lại voucher (`{ "status": "ACTIVE" | "PAUSED" }`)
+#### 4) `PATCH /api/admin/vouchers/:id` — Cập nhật thông tin voucher (`title`, `totalQuota`, `endAt`, v.v.)
+#### 5) `GET /api/admin/vouchers/:id` — Chi tiết voucher kèm thống kê lượt thu thập / giữ chỗ / đã sử dụng.
 
 ### 4.3. Mở rộng Checkout & Bản ghi `Payment` (Đợt 2)
 - Các endpoint checkout hợp lệ (Merchant QR, Utilities...) nhận thêm trường tùy chọn `voucherCode?: string`.
