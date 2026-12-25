@@ -873,4 +873,140 @@ export class VoucherService {
       now,
     });
   }
+
+  async createAdminVoucher(input: {
+    code: string;
+    title: string;
+    discountType: VoucherDiscountType | 'FIXED' | 'PERCENT';
+    discountValue: string;
+    maxDiscountAmount?: string | null;
+    minOrderAmount?: string;
+    applicableTypes?: string[];
+    totalQuota: number;
+    perUserLimit?: number;
+    startAt: string | Date;
+    endAt: string | Date;
+  }) {
+    const code = input.code.trim().toUpperCase();
+    const startAt = toDate(input.startAt);
+    const endAt = toDate(input.endAt);
+    if (endAt.getTime() <= startAt.getTime()) {
+      throw new DomainException(400, 'VALIDATION_ERROR', 'endAt phải lớn hơn startAt.');
+    }
+
+    const applicableTypes = Array.from(
+      new Set((input.applicableTypes ?? []).map((t) => t.trim().toUpperCase()).filter(Boolean))
+    );
+    if (applicableTypes.some((t) => t === 'WALLET_TRANSFER' || !APPLICABLE_PAYMENT_TYPE_SET.has(t))) {
+      throw new DomainException(
+        400,
+        'VALIDATION_ERROR',
+        'applicableTypes không được chứa WALLET_TRANSFER và chỉ chấp nhận loại giao dịch hợp lệ.'
+      );
+    }
+
+    try {
+      const created = await this.db.voucher.create({
+        data: {
+          code,
+          title: input.title.trim(),
+          discountType: input.discountType,
+          discountValue: input.discountValue,
+          maxDiscountAmount: input.maxDiscountAmount ?? null,
+          minOrderAmount: input.minOrderAmount ?? '0',
+          applicableTypes,
+          totalQuota: input.totalQuota,
+          perUserLimit: input.perUserLimit ?? 1,
+          startAt,
+          endAt,
+          status: VoucherStatus.ACTIVE,
+        },
+      });
+
+      return {
+        ...serializeVoucher(created),
+        stats: {
+          claimedCount: 0,
+          reservedCount: 0,
+          usedCount: 0,
+          expiredCount: 0,
+        },
+      };
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new DomainException(
+          409,
+          'VOUCHER_CODE_ALREADY_EXISTS',
+          `Mã voucher ${code} đã tồn tại.`
+        );
+      }
+      throw err;
+    }
+  }
+
+  async listAdminVouchers(filter: { status?: VoucherStatus; search?: string } = {}) {
+    const search = filter.search?.trim();
+    const vouchers = await this.db.voucher.findMany({
+      where: {
+        ...(filter.status ? { status: filter.status } : {}),
+        ...(search
+          ? {
+              OR: [
+                { code: { contains: search, mode: 'insensitive' } },
+                { title: { contains: search, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        userVouchers: {
+          select: { status: true },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return vouchers.map((v) => {
+      let claimedCount = 0;
+      let reservedCount = 0;
+      let usedCount = 0;
+      let expiredCount = 0;
+      for (const uv of v.userVouchers) {
+        if (uv.status === UserVoucherStatus.CLAIMED) claimedCount++;
+        else if (uv.status === UserVoucherStatus.RESERVED) reservedCount++;
+        else if (uv.status === UserVoucherStatus.USED) usedCount++;
+        else if (uv.status === UserVoucherStatus.EXPIRED) expiredCount++;
+      }
+
+      return {
+        ...serializeVoucher(v),
+        claimedCount,
+        reservedCount,
+        expiredCount,
+        stats: {
+          claimedCount,
+          reservedCount,
+          usedCount,
+          expiredCount,
+        },
+      };
+    });
+  }
+
+  async updateAdminVoucherStatus(id: string, status: VoucherStatus) {
+    const existing = await this.db.voucher.findUnique({ where: { id } });
+    if (!existing) {
+      throw createVoucherException(
+        VOUCHER_ERROR_CODES.VOUCHER_NOT_FOUND,
+        'Không tìm thấy voucher.'
+      );
+    }
+
+    const updated = await this.db.voucher.update({
+      where: { id },
+      data: { status },
+    });
+
+    return serializeVoucher(updated);
+  }
 }
