@@ -8,7 +8,8 @@ export class PaymentClientError extends Error {
     public readonly upstreamCode: string | undefined,
     // A definite 4xx answer means payment-service rejected the request and
     // no payment will be created. Anything else may still have succeeded.
-    public readonly definite: boolean
+    public readonly definite: boolean,
+    public readonly upstreamMessage?: string
   ) {
     super(message)
     this.name = 'PaymentClientError'
@@ -49,7 +50,8 @@ export class HttpPaymentClient implements PaymentClient {
           amount: request.amount,
           type: request.type,
           referenceId: request.referenceId,
-          idempotencyKey: request.idempotencyKey
+          idempotencyKey: request.idempotencyKey,
+          ...(request.voucherCode ? { voucherCode: request.voucherCode } : {})
         }),
         signal: AbortSignal.timeout(this.timeoutMs)
       })
@@ -66,12 +68,15 @@ export class HttpPaymentClient implements PaymentClient {
 
     if (!response.ok) {
       const code = payload?.error?.code
+      const upstreamMessage =
+        typeof payload?.error?.message === 'string' ? payload.error.message : undefined
       const definite = response.status >= 400 && response.status < 500
       throw new PaymentClientError(
         definite ? 'Payment request rejected' : 'Payment service is unavailable',
         response.status,
         typeof code === 'string' ? code : undefined,
-        definite
+        definite,
+        upstreamMessage
       )
     }
 
@@ -88,10 +93,26 @@ export class HttpPaymentClient implements PaymentClient {
         false
       )
     }
+    const formatOptionalAmount = (val: unknown): string | undefined => {
+      if (val === null || val === undefined) return undefined
+      const str = String(val).trim()
+      if (!str) return undefined
+      return str.endsWith('.00') ? str.slice(0, -3) : str
+    }
     return {
       paymentId,
       status: typeof data?.status === 'string' ? data.status : 'PENDING',
-      replayed: data?.replayed === true
+      replayed: data?.replayed === true,
+      ...(data?.originalAmount !== undefined && data?.originalAmount !== null
+        ? { originalAmount: formatOptionalAmount(data.originalAmount) }
+        : {}),
+      ...(data?.discountAmount !== undefined && data?.discountAmount !== null
+        ? { discountAmount: formatOptionalAmount(data.discountAmount) }
+        : {}),
+      ...(data?.amount !== undefined && data?.amount !== null
+        ? { finalAmount: formatOptionalAmount(data.amount) }
+        : {}),
+      ...(data?.voucherCode !== undefined ? { voucherCode: data.voucherCode } : {})
     }
   }
 
