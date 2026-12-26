@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { findTravelRoute, searchTravelRoutes } from '../src/services/travelCatalogService'
+import { addDaysToDateStr, todayVnDate } from '../src/services/travelScheduleService'
 
 test('travelCatalogService lists BUS, TRAIN, MOVIE routes and filters by kind/from/to', () => {
   const trainRoutes = searchTravelRoutes({ kind: 'TRAIN' })
@@ -25,4 +26,11 @@ test('travelCatalogService lists BUS, TRAIN, MOVIE routes and filters by kind/fr
 
   assert.equal(findTravelRoute('MOV-Q1-1930', 'MOVIE')?.price, '110000')
   assert.equal(findTravelRoute('MOV-Q1-1930', 'BUS'), undefined)
+})
+
+test('travelScheduleService advances +1 day cleanly across month and year boundaries', () => {
+  assert.equal(addDaysToDateStr('2026-12-27', 1), '2026-12-28')
+  assert.equal(addDaysToDateStr('2026-12-31', 1), '2027-01-01')
+  assert.equal(addDaysToDateStr('2028-02-28', 1), '2028-02-29')
+  assert.match(todayVnDate(), /^\d{4}-\d{2}-\d{2}$/)
 })

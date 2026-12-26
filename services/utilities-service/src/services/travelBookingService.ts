@@ -3,7 +3,8 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../config/prisma'
 import type { PaymentClient } from '../types/utility'
 import { HttpError, isUniqueConstraintError } from '../utils/errors'
-import { findTravelRoute, type TravelKind } from './travelCatalogService'
+import { type TravelKind } from './travelCatalogService'
+import { findTravelSchedule } from './travelScheduleService'
 import { PaymentClientError } from './paymentClient'
 
 export type CreateTravelBookingInput = {
@@ -148,9 +149,9 @@ export async function getOccupiedSeats(input: {
   routeCode: string
   departDate: string
 }): Promise<string[]> {
-  const route = findTravelRoute(input.routeCode, input.kind)
+  const route = await findTravelSchedule(input.routeCode, input.kind, input.departDate)
   if (!route) {
-    throw new HttpError(404, 'TRAVEL_ROUTE_NOT_FOUND', 'Không tìm thấy chuyến đi hoặc suất chiếu đã chọn.')
+    throw new HttpError(404, 'TRAVEL_ROUTE_NOT_FOUND', 'Không tìm thấy chuyến đi hoặc suất chiếu cho ngày đã chọn.')
   }
   const activeBookings = await prisma.travelBooking.findMany({
     where: {
@@ -174,9 +175,9 @@ export async function createTravelBooking(
   input: CreateTravelBookingInput,
   paymentClient: PaymentClient
 ): Promise<TravelBookingView> {
-  const route = findTravelRoute(input.routeCode, input.kind)
+  const route = await findTravelSchedule(input.routeCode, input.kind, input.departDate)
   if (!route) {
-    throw new HttpError(404, 'TRAVEL_ROUTE_NOT_FOUND', 'Không tìm thấy chuyến đi hoặc suất chiếu đã chọn.')
+    throw new HttpError(404, 'TRAVEL_ROUTE_NOT_FOUND', 'Không tìm thấy chuyến đi hoặc suất chiếu cho ngày đã chọn.')
   }
 
   const normalizedSeats = input.selectedSeats

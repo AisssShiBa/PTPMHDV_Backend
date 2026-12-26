@@ -14,7 +14,7 @@ export type TravelRoute = {
   price: string
 }
 
-const TRAVEL_CATALOG: readonly TravelRoute[] = [
+export const TRAVEL_CATALOG: readonly TravelRoute[] = [
   // Tàu hỏa (TRAIN)
   {
     routeCode: 'TRN-SE1-QN-SGN',

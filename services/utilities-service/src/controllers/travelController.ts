@@ -2,7 +2,8 @@ import type { NextFunction, Request, Response } from 'express'
 import { z } from 'zod'
 import { HttpError } from '../utils/errors'
 import type { PaymentClient } from '../types/utility'
-import { searchTravelRoutes, type TravelKind } from '../services/travelCatalogService'
+import { searchTravelSchedules } from '../services/travelScheduleService'
+import type { TravelKind } from '../services/travelCatalogService'
 import {
   createTravelBooking,
   getOccupiedSeats,
@@ -17,6 +18,7 @@ const listRoutesQuerySchema = z.object({
   kind: travelKindSchema.optional(),
   from: z.string().trim().max(120).optional(),
   to: z.string().trim().max(120).optional(),
+  departDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 })
 
 const listSeatsQuerySchema = z.object({
@@ -86,7 +88,7 @@ export const listTravelRoutesHandler = async (
     if (!parsed.success) {
       throw new HttpError(400, 'VALIDATION_ERROR', 'Tham số tìm kiếm chuyến đi không hợp lệ.')
     }
-    const routes = searchTravelRoutes(parsed.data)
+    const routes = await searchTravelSchedules(parsed.data)
     return res.status(200).json({ success: true, data: routes })
   } catch (err) {
     return next(err)
