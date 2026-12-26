@@ -13,6 +13,7 @@ export type CreateTravelBookingInput = {
   departDate: string
   passengerName: string
   passengerPhone: string
+  selectedSeats?: string[]
   seatOrClass?: string
   seatCount: number
   voucherCode?: string
@@ -135,6 +136,40 @@ export function serializeTravelBooking(row: {
   }
 }
 
+function parseSeatTokens(seatOrClass: string): string[] {
+  return seatOrClass
+    .split(',')
+    .map((token) => token.trim().toUpperCase())
+    .filter((token) => /^[A-L]\d{2}$/.test(token))
+}
+
+export async function getOccupiedSeats(input: {
+  kind: TravelKind
+  routeCode: string
+  departDate: string
+}): Promise<string[]> {
+  const route = findTravelRoute(input.routeCode, input.kind)
+  if (!route) {
+    throw new HttpError(404, 'TRAVEL_ROUTE_NOT_FOUND', 'Không tìm thấy chuyến đi hoặc suất chiếu đã chọn.')
+  }
+  const activeBookings = await prisma.travelBooking.findMany({
+    where: {
+      kind: input.kind,
+      routeCode: input.routeCode,
+      departDate: input.departDate,
+      status: { in: ['PENDING_PAYMENT', 'CONFIRMED'] },
+    },
+    select: { seatOrClass: true },
+  })
+  const occupied = new Set<string>()
+  for (const row of activeBookings) {
+    for (const seat of parseSeatTokens(row.seatOrClass)) {
+      occupied.add(seat)
+    }
+  }
+  return [...occupied].sort()
+}
+
 export async function createTravelBooking(
   input: CreateTravelBookingInput,
   paymentClient: PaymentClient
@@ -144,9 +179,16 @@ export async function createTravelBooking(
     throw new HttpError(404, 'TRAVEL_ROUTE_NOT_FOUND', 'Không tìm thấy chuyến đi hoặc suất chiếu đã chọn.')
   }
 
-  const originalAmountStr = (BigInt(route.price) * BigInt(input.seatCount)).toString()
-  const payloadHash = payloadHashFor(input)
-  const effectiveSeat = input.seatOrClass?.trim() || `${route.seatOrClass} (x${input.seatCount})`
+  const normalizedSeats = input.selectedSeats
+    ? [...new Set(input.selectedSeats.map((s) => s.trim().toUpperCase()).filter(Boolean))]
+    : []
+  const effectiveSeatCount = normalizedSeats.length > 0 ? normalizedSeats.length : input.seatCount
+  const originalAmountStr = (BigInt(route.price) * BigInt(effectiveSeatCount)).toString()
+  const payloadHash = payloadHashFor({ ...input, seatCount: effectiveSeatCount })
+  const effectiveSeat =
+    normalizedSeats.length > 0
+      ? normalizedSeats.join(', ')
+      : input.seatOrClass?.trim() || `${route.seatOrClass} (x${effectiveSeatCount})`
 
   let booking = await prisma.travelBooking.findUnique({
     where: {
@@ -168,6 +210,22 @@ export async function createTravelBooking(
     }
     replayed = true
   } else {
+    if (normalizedSeats.length > 0) {
+      const occupied = await getOccupiedSeats({
+        kind: input.kind,
+        routeCode: input.routeCode,
+        departDate: input.departDate,
+      })
+      const conflicts = normalizedSeats.filter((seat) => occupied.includes(seat))
+      if (conflicts.length > 0) {
+        throw new HttpError(
+          409,
+          'SEAT_ALREADY_BOOKED',
+          `Ghế ${conflicts.join(', ')} đã có người đặt hoặc đang chờ thanh toán.`
+        )
+      }
+    }
+
     try {
       booking = await prisma.travelBooking.create({
         data: {
@@ -185,7 +243,7 @@ export async function createTravelBooking(
           passengerName: input.passengerName,
           passengerPhone: input.passengerPhone,
           seatOrClass: effectiveSeat,
-          seatCount: input.seatCount,
+          seatCount: effectiveSeatCount,
           amount: new Prisma.Decimal(originalAmountStr),
           discountAmount: new Prisma.Decimal(0),
           finalAmount: new Prisma.Decimal(originalAmountStr),

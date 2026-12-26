@@ -19,6 +19,10 @@ test('travelCatalogService lists BUS, TRAIN, MOVIE routes and filters by kind/fr
   assert.equal(filtered.length, 1)
   assert.equal(filtered[0].routeCode, 'TRN-SE3-SGN-DAD')
 
+  const qnBus = searchTravelRoutes({ kind: 'BUS', from: 'Quảng Nam', to: 'Hồ Chí Minh' })
+  assert.equal(qnBus.length, 2)
+  assert.equal(qnBus[0].seatLayout, 'BUS_DOUBLE_DECKER')
+
   assert.equal(findTravelRoute('MOV-Q1-1930', 'MOVIE')?.price, '110000')
   assert.equal(findTravelRoute('MOV-Q1-1930', 'BUS'), undefined)
 })

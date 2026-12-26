@@ -5,6 +5,7 @@ import type { PaymentClient } from '../types/utility'
 import { searchTravelRoutes, type TravelKind } from '../services/travelCatalogService'
 import {
   createTravelBooking,
+  getOccupiedSeats,
   getTravelBookingById,
   listTravelBookings,
 } from '../services/travelBookingService'
@@ -18,6 +19,12 @@ const listRoutesQuerySchema = z.object({
   to: z.string().trim().max(120).optional(),
 })
 
+const listSeatsQuerySchema = z.object({
+  kind: travelKindSchema,
+  routeCode: z.string().trim().min(1).max(64),
+  departDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
+})
+
 const createBookingSchema = z.object({
   kind: travelKindSchema,
   routeCode: z.string().trim().min(1).max(64),
@@ -28,6 +35,11 @@ const createBookingSchema = z.object({
     .trim()
     .regex(PHONE_PATTERN)
     .transform(normalisePhone),
+  selectedSeats: z
+    .array(z.string().trim().regex(/^[A-L]\d{2}$/))
+    .min(1)
+    .max(4)
+    .optional(),
   seatOrClass: z.string().trim().max(120).optional(),
   seatCount: z.number().int().min(1).max(4).default(1),
   voucherCode: z
@@ -76,6 +88,24 @@ export const listTravelRoutesHandler = async (
     }
     const routes = searchTravelRoutes(parsed.data)
     return res.status(200).json({ success: true, data: routes })
+  } catch (err) {
+    return next(err)
+  }
+}
+
+export const listTravelSeatsHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    userIdFrom(req)
+    const parsed = listSeatsQuerySchema.safeParse(req.query)
+    if (!parsed.success) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Tham số kiểm tra sơ đồ ghế không hợp lệ.')
+    }
+    const occupiedSeats = await getOccupiedSeats(parsed.data)
+    return res.status(200).json({ success: true, data: { occupiedSeats } })
   } catch (err) {
     return next(err)
   }
