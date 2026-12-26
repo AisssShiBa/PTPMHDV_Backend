@@ -26,3 +26,20 @@ export enum OutboxEventStatus {
   SENT = 'SENT',
   FAILED = 'FAILED',
 }
+
+export enum VoucherDiscountType {
+  FIXED = 'FIXED',
+  PERCENT = 'PERCENT',
+}
+
+export enum VoucherStatus {
+  ACTIVE = 'ACTIVE',
+  PAUSED = 'PAUSED',
+}
+
+export enum UserVoucherStatus {
+  CLAIMED = 'CLAIMED',
+  RESERVED = 'RESERVED',
+  USED = 'USED',
+  EXPIRED = 'EXPIRED',
+}

@@ -33,10 +33,13 @@ export const payloadHashFor = (input: {
   type: UtilityType
   target: string
   amount: string
-}): string =>
-  createHash('sha256')
-    .update(JSON.stringify({ type: input.type, target: input.target, amount: input.amount }))
-    .digest('hex')
+  voucherCode?: string
+}): string => {
+  const payload = input.voucherCode
+    ? { type: input.type, target: input.target, amount: input.amount, voucherCode: input.voucherCode }
+    : { type: input.type, target: input.target, amount: input.amount }
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex')
+}
 
 const history = (
   tx: Prisma.TransactionClient,
@@ -72,6 +75,7 @@ export type CreateOrderInput = {
   amount: string
   target: string
   providerCode?: string | null
+  voucherCode?: string
   gatewayToken: string
   requestId?: string
 }
@@ -79,6 +83,8 @@ export type CreateOrderInput = {
 export type CreateOrderResult = {
   order: UtilityOrder
   replayed: boolean
+  finalAmount?: string
+  voucherCode?: string | null
 }
 
 const paymentTypeFor = (type: UtilityType): 'PHONE_TOPUP' | 'BILL_PAYMENT' =>
@@ -159,7 +165,8 @@ export async function createUtilityOrder(
           amount: input.amount,
           type: paymentTypeFor(input.type),
           referenceId: order.id,
-          idempotencyKey: `util-${order.id}`
+          idempotencyKey: `util-${order.id}`,
+          ...(input.voucherCode ? { voucherCode: input.voucherCode } : {})
         },
         input.gatewayToken,
         input.requestId
@@ -167,14 +174,26 @@ export async function createUtilityOrder(
       const updated = await prisma.$transaction(async tx => {
         const changed = await tx.utilityOrder.findUnique({ where: { id: order.id } })
         if (!changed) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy đơn.')
+        const updateData: Prisma.UtilityOrderUpdateInput = { paymentId: payment.paymentId }
+        if (
+          typeof payment.discountAmount === 'string' &&
+          /^\d+(?:\.\d{1,2})?$/.test(payment.discountAmount)
+        ) {
+          updateData.discountAmount = new Prisma.Decimal(payment.discountAmount)
+        }
         const saved = await tx.utilityOrder.update({
           where: { id: order.id },
-          data: { paymentId: payment.paymentId }
+          data: updateData
         })
         await history(tx, order.id, 'PENDING_PAYMENT', 'PENDING_PAYMENT', 'PAYMENT_CREATED')
         return saved
       })
-      return { order: updated, replayed }
+      return {
+        order: updated,
+        replayed,
+        ...(payment.finalAmount === undefined ? {} : { finalAmount: payment.finalAmount }),
+        ...(payment.voucherCode === undefined ? {} : { voucherCode: payment.voucherCode })
+      }
     } catch (error) {
       if (error instanceof PaymentClientError && error.definite) {
         const code = error.upstreamCode ?? 'PAYMENT_REJECTED'
@@ -185,7 +204,11 @@ export async function createUtilityOrder(
           `PAYMENT_REJECTED:${code}`,
           { failureReason: code }
         )
-        throw new HttpError(error.status ?? 400, code, 'Thanh toán bị từ chối.')
+        throw new HttpError(
+          error.status ?? 400,
+          code,
+          error.upstreamMessage || 'Thanh toán bị từ chối.'
+        )
       }
       // Unknown outcome: keep PENDING_PAYMENT. A retry with the same
       // idempotency key resumes this order instead of creating another.

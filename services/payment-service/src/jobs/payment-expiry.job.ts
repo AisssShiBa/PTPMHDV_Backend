@@ -5,6 +5,7 @@ import { prisma } from '../utils/prisma';
 import { WalletClient } from '../clients/wallet.client';
 import { randomUUID } from 'crypto';
 import { drainOutbox } from './outbox.job';
+import { releaseReservedVoucherInTx } from '../services/voucher.service';
 
 export interface SweepExpiredPaymentsOptions {
   now?: Date;
@@ -107,6 +108,14 @@ export async function sweepExpiredPayments(
               status: OutboxEventStatus.PENDING,
             }
           });
+
+          if (payment.userVoucherId) {
+            await releaseReservedVoucherInTx(tx, {
+              userVoucherId: payment.userVoucherId,
+              paymentId: payment.id,
+              now,
+            });
+          }
 
           return { expired: true };
         }

@@ -10,12 +10,17 @@ export type CheckoutRequest = {
   type: 'PHONE_TOPUP' | 'BILL_PAYMENT'
   referenceId: string
   idempotencyKey: string
+  voucherCode?: string
 }
 
 export type CheckoutResponse = {
   paymentId: string
   status: string
   replayed: boolean
+  originalAmount?: string
+  discountAmount?: string
+  finalAmount?: string
+  voucherCode?: string | null
 }
 
 export type RefundStatus = 'REFUNDED' | 'REFUNDING' | 'UNKNOWN'
@@ -51,4 +56,6 @@ export type OrderView = {
   createdAt: Date
   updatedAt: Date
   replayed?: boolean
+  finalAmount?: string
+  voucherCode?: string | null
 }

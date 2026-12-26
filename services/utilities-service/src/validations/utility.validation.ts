@@ -6,8 +6,19 @@ const bodySchema = z.object({
   phone: z.string().optional(),
   amount: z.string().optional(),
   provider: z.string().optional(),
-  customerCode: z.string().optional()
+  customerCode: z.string().optional(),
+  voucherCode: z.string().optional()
 })
+
+const parseOptionalVoucherCode = (value: string | undefined): string | undefined => {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return undefined
+  if (trimmed.length > 50) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'Mã voucher tối đa 50 ký tự.')
+  }
+  return trimmed.toUpperCase()
+}
 
 export const requireIdempotencyKey = (value: string | undefined): string => {
   if (value === undefined || value.trim().length === 0) {
@@ -27,7 +38,11 @@ const parseBody = (body: unknown) => {
   return parsed.data
 }
 
-export function parseTopupBody(body: unknown): { phone: string; amount: string } {
+export function parseTopupBody(body: unknown): {
+  phone: string
+  amount: string
+  voucherCode?: string
+} {
   const parsed = parseBody(body)
   if (typeof parsed.phone !== 'string' || !PHONE_PATTERN.test(parsed.phone)) {
     throw new HttpError(400, 'INVALID_PHONE', 'Số điện thoại không hợp lệ.')
@@ -35,13 +50,19 @@ export function parseTopupBody(body: unknown): { phone: string; amount: string }
   if (typeof parsed.amount !== 'string' || !isAllowedAmount(parsed.amount)) {
     throw new HttpError(400, 'INVALID_AMOUNT', 'Mệnh giá nạp tiền không hợp lệ.')
   }
-  return { phone: normalisePhone(parsed.phone), amount: parsed.amount }
+  const voucherCode = parseOptionalVoucherCode(parsed.voucherCode)
+  return {
+    phone: normalisePhone(parsed.phone),
+    amount: parsed.amount,
+    ...(voucherCode === undefined ? {} : { voucherCode })
+  }
 }
 
 export function parseBillPayBody(body: unknown): {
   provider: string
   customerCode: string
   amount: string
+  voucherCode?: string
 } {
   const parsed = parseBody(body)
   if (typeof parsed.provider !== 'string' || !/^[A-Za-z0-9._-]{2,32}$/.test(parsed.provider)) {
@@ -60,10 +81,12 @@ export function parseBillPayBody(body: unknown): {
   ) {
     throw new HttpError(400, 'INVALID_AMOUNT', 'Số tiền hóa đơn không hợp lệ.')
   }
+  const voucherCode = parseOptionalVoucherCode(parsed.voucherCode)
   return {
     provider: parsed.provider,
     customerCode: parsed.customerCode,
-    amount: parsed.amount
+    amount: parsed.amount,
+    ...(voucherCode === undefined ? {} : { voucherCode })
   }
 }
 

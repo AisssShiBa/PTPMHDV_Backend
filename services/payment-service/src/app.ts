@@ -4,6 +4,8 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import paymentRoutes from './routes/payment.routes';
+import voucherRoutes from './routes/voucher.routes';
+import adminVoucherRoutes from './routes/admin-voucher.routes';
 import fundingVnpayRoutes from './funding/routes/vnpay.routes';
 import fundingPayosRoutes from './funding/routes/payos.routes';
 import fundingCashOutRoutes from './funding/routes/cashout.routes';
@@ -34,6 +36,8 @@ app.post('/internal/payments/:id/confirm', requireInternalAuth, attachRequestId,
 app.use('/internal/mock-payout', mockPayoutRoutes);
 
 app.use('/api/payments', paymentRoutes);
+app.use('/api/vouchers', voucherRoutes);
+app.use('/api/admin/vouchers', adminVoucherRoutes);
 app.use('/api/funding/vnpay', fundingVnpayRoutes);
 app.use('/api/funding/payos', fundingPayosRoutes);
 app.use('/api/funding/cash-out', fundingCashOutRoutes);

@@ -92,10 +92,12 @@ app.use(createServiceProxy('/api/merchants', env.services.merchant))
 app.use(createServiceProxy('/api/wallets/admin', env.services.wallet))
 app.use(createServiceProxy('/api/wallets', env.services.wallet))
 app.use(createServiceProxy('/api/payments', env.services.payment))
+app.use(createServiceProxy('/api/vouchers', env.services.payment))
 app.use(createServiceProxy('/api/funding', env.services.payment)) // Nối luồng nạp/rút tiền tới payment-service
 app.use(createServiceProxy('/api/notifications', env.services.notification))
 export const notificationSocketProxy = createServiceProxy('/socket.io', env.services.notification, true)
 app.use(notificationSocketProxy) // Proxy WebSocket sang notification-service
+app.use(createServiceProxy('/api/admin/vouchers', env.services.payment))
 app.use(createServiceProxy('/api/admin', env.services.admin))
 app.use(createServiceProxy('/api/utilities', env.services.utilities))
 
