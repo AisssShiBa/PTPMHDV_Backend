@@ -1,0 +1,62 @@
+=================================================================
+FINVAULT VOUCHER - DOT 5 E2E ACCEPTANCE RUNNER (5 DoD CRITERIA)
+Timestamp   : 2026-12-25T06:19:05.412Z
+Backend SHA : 6e76439
+Frontend SHA: a256b99
+=================================================================
+[Setup] Starting isolated PostgreSQL 16 container (-p finvault-voucher-dod-e2e)...
+[Setup] Applying Prisma migrations for payment-service and utilities-service...
+[Setup] Seeding 4 default vouchers (CHAOBAN, QR10, NAPTHE5K, HOADON15K)...
+[Setup] Starting real payment-service, utilities-service, and api-gateway...
+[Setup] All 3 real HTTP services are healthy.
+
+[E2E] PASS DoD-1: Discover 4 seeded vouchers, atomic claim, perUserLimit (409), parallel quota=1 race (201 + 409 VOUCHER_OUT_OF_QUOTA)
+[E2E] PASS DoD-2: Merchant QR (QR10 hold 90000 + confirm USED), Utilities Topup (NAPTHE5K hold 45000), P2P blocked (VOUCHER_NOT_APPLICABLE)
+[E2E] PASS DoD-3: 2 parallel Merchant QR checkouts with same CHAOBAN -> 1 RESERVED (201), 1 rejected (409 VOUCHER_IN_USE)
+[E2E] PASS DoD-4: Cancel Merchant QR & 5-minute hold expiry sweep both release wallet hold and return CHAOBAN to CLAIMED
+[E2E] PASS DoD-5: USER blocked 403 on /api/admin/vouchers; ADMIN creates/lists/pauses DODADMIN; PAUSED blocks claim with 400 VOUCHER_NOT_APPLICABLE
+
+=================================================================
+SUMMARY: 5/5 DoD CRITERIA PASSED [E2E]
+=================================================================
+
+[Cleanup] Stopping services, mock servers, and isolated PostgreSQL container...
+[Cleanup] Done.
+node : [payment-service] exited with code 1
+At line:2 char:1
++ node tests/acceptance/voucher-dod.mjs 2>&1 | Tee-Object -FilePath doc ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([payment-service] exited with code 1:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+ 12.335 ms - 688[0m
+[0mPOST /api/payments/checkout [32m201[0m 39.497 ms - 1113[0m
+[0mPOST /api/vouchers/preview [32m200[0m 8.259 ms - 223[0m
+[0mPOST /api/payments/checkout [33m400[0m 1.341 ms - 134[0m
+[0mPOST /api/payments/merchant/checkout [33m409[0m 20.232 ms - 123[0m
+[0mPOST /api/payments/merchant/checkout [32m201[0m 25.061 ms - 1357[0m
+[0mPOST /api/payments/99adf909-d2dc-43ae-a9f5-dd75192e3252/cancel [32m200[0m 23.406 ms - 1194[0m
+[0mGET /api/vouchers/me?status=CLAIMED [32m200[0m 8.384 ms - 1288[0m
+[0mPOST /api/payments/merchant/checkout [32m201[0m 20.109 ms - 1354[0m
+[0mGET /api/vouchers/me?status=CLAIMED [32m200[0m 6.619 ms - 1288[0m
+[0mPOST /api/admin/vouchers [32m201[0m 6.035 ms - 494[0m
+[0mGET /api/admin/vouchers?search=DODADMIN [32m200[0m 9.028 ms - 548[0m
+[0mPATCH /api/admin/vouchers/e3a19e51-4032-4ef5-aa88-3b6280310fca/status [32m200[0m 18.101 ms - 418[0m
+[0mPOST /api/vouchers/DODADMIN/claim [33m400[0m 11.342 ms - 106[0m
+
+[utilities-service] exited with code 1
+utilities ready
+
+[api-gateway] exited with code 1
+b0
+[2026-12-25T06:19:13.973Z] GET /api/vouchers/me?status=CLAIMED 200 11.940 ms - ReqId: b604c949-d1f0-4f08-a1f9-457573df6695
+[2026-12-25T06:19:13.999Z] POST /api/payments/merchant/checkout 201 23.368 ms - ReqId: 8f988f32-f3b2-4ecf-a5f5-25345948484e
+[2026-12-25T06:19:14.974Z] GET /api/vouchers/me?status=CLAIMED 200 10.401 ms - ReqId: db817e84-5747-4189-ae6a-d21cbbe3dbf4
+[2026-12-25T06:19:14.979Z] POST /api/admin/vouchers 403 2.351 ms - ReqId: a4222554-f162-4675-8bd7-d1c6428faecd
+[2026-12-25T06:19:14.991Z] POST /api/admin/vouchers 201 9.201 ms - ReqId: 4316c80b-f053-47cf-9b2e-feb78cf728f4
+[2026-12-25T06:19:15.006Z] GET /api/admin/vouchers?search=DODADMIN 200 13.110 ms - ReqId: 
+a697ad0b-bdf0-4498-b152-763da86b1a91
+[2026-12-25T06:19:15.038Z] PATCH /api/admin/vouchers/e3a19e51-4032-4ef5-aa88-3b6280310fca/status 200 26.505 ms - ReqId: 
+cf5857f3-14c0-44dd-a87f-f7db80807f92
+[2026-12-25T06:19:15.061Z] POST /api/vouchers/DODADMIN/claim 400 19.198 ms - ReqId: ab59f229-a142-4f22-bf04-d92cd3774410
+

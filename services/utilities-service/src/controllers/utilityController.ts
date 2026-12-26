@@ -15,7 +15,11 @@ import {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export const toOrderView = (order: UtilityOrder, replayed?: boolean): OrderView => ({
+export const toOrderView = (
+  order: UtilityOrder,
+  replayed?: boolean,
+  extra?: { finalAmount?: string; voucherCode?: string | null }
+): OrderView => ({
   orderId: order.id,
   type: order.type,
   status: order.status,
@@ -28,7 +32,9 @@ export const toOrderView = (order: UtilityOrder, replayed?: boolean): OrderView 
   failureReason: order.failureReason,
   createdAt: order.createdAt,
   updatedAt: order.updatedAt,
-  ...(replayed === undefined ? {} : { replayed })
+  ...(replayed === undefined ? {} : { replayed }),
+  ...(extra?.finalAmount === undefined ? {} : { finalAmount: extra.finalAmount }),
+  ...(extra?.voucherCode === undefined ? {} : { voucherCode: extra.voucherCode })
 })
 
 const userIdFrom = (req: Request): string => {
@@ -50,7 +56,7 @@ export const createTopupHandler =
     try {
       const userId = userIdFrom(req)
       const idempotencyKey = requireIdempotencyKey(req.get('Idempotency-Key') ?? undefined)
-      const { phone, amount } = parseTopupBody(req.body)
+      const { phone, amount, voucherCode } = parseTopupBody(req.body)
       const gatewayToken = req.get('x-gateway-token')
       if (!gatewayToken) {
         throw new HttpError(401, 'INVALID_GATEWAY_TOKEN', 'Gateway Token không hợp lệ hoặc đã hết hạn.')
@@ -63,6 +69,7 @@ export const createTopupHandler =
           type: 'TELCO_TOPUP',
           amount,
           target: phone,
+          voucherCode,
           gatewayToken,
           requestId: requestIdFrom(req)
         },
@@ -71,7 +78,10 @@ export const createTopupHandler =
 
       return res.status(result.replayed ? 200 : 201).json({
         success: true,
-        data: toOrderView(result.order, result.replayed)
+        data: toOrderView(result.order, result.replayed, {
+          finalAmount: result.finalAmount,
+          voucherCode: result.voucherCode
+        })
       })
     } catch (error) {
       return next(error)
@@ -116,7 +126,7 @@ export const payBillHandler =
     try {
       const userId = userIdFrom(req)
       const idempotencyKey = requireIdempotencyKey(req.get('Idempotency-Key') ?? undefined)
-      const { provider, customerCode, amount } = parseBillPayBody(req.body)
+      const { provider, customerCode, amount, voucherCode } = parseBillPayBody(req.body)
       const gatewayToken = req.get('x-gateway-token')
       if (!gatewayToken) {
         throw new HttpError(401, 'INVALID_GATEWAY_TOKEN', 'Gateway Token không hợp lệ hoặc đã hết hạn.')
@@ -135,6 +145,7 @@ export const payBillHandler =
           amount,
           target: customerCode,
           providerCode: provider,
+          voucherCode,
           gatewayToken,
           requestId: requestIdFrom(req)
         },
@@ -143,7 +154,10 @@ export const payBillHandler =
 
       return res.status(result.replayed ? 200 : 201).json({
         success: true,
-        data: toOrderView(result.order, result.replayed)
+        data: toOrderView(result.order, result.replayed, {
+          finalAmount: result.finalAmount,
+          voucherCode: result.voucherCode
+        })
       })
     } catch (error) {
       return next(error)

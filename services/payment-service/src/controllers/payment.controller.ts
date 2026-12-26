@@ -111,13 +111,14 @@ export const p2pCheckout = async (req: Request, res: Response) => {
 export const merchantCheckout = async (req: Request, res: Response) => {
     const userId = req.auth!.userId;
     const idempotencyKey = (req.headers['idempotency-key'] || req.headers['Idempotency-Key']) as string;
-    const { qrToken, amount, note } = req.body;
+    const { qrToken, amount, note, voucherCode } = req.body;
 
     const { payment, replayed } = await merchantPaymentService.checkout({
         userId,
         qrToken,
         amount,
         note,
+        voucherCode,
         idempotencyKey,
     });
 
