@@ -44,6 +44,7 @@ enum SystemWalletCode {
   FEE
   CLEARING_TOPUP
   MAIN
+  PROMO
 }
 
 model Wallet {
@@ -104,10 +105,11 @@ model LedgerEntry {
 }
 
 model WalletHold {
-  id            String     @id @default(uuid()) @db.Uuid
+  id                  String     @id @default(uuid()) @db.Uuid
   sourceWalletId      Int
   destinationWalletId Int?
   amount              Decimal    @db.Decimal(20, 2)
+  subsidyAmount       Decimal    @default(0) @db.Decimal(20, 2)
   referenceId         String     @db.VarChar(255)
   status              HoldStatus @default(PENDING)
   transactionId       String?    @db.Uuid

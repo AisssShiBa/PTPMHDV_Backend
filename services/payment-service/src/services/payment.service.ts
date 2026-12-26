@@ -506,11 +506,23 @@ export class PaymentService {
       }
     }
 
-    // 6. Gọi captureHold (lũy đẳng theo referenceId); bỏ qua nếu finalAmount = 0 (holdId === null)
+    // 6. Gọi captureHold (lũy đẳng theo referenceId) kèm subsidyAmount nếu có voucher;
+    //    nếu finalAmount = 0 (holdId === null) nhưng có discountAmount > 0 -> gọi settlePromoOnly.
     try {
+      const subsidyAmount = payment.discountAmount ? payment.discountAmount.toFixed(2) : '0.00';
+      const hasSubsidy = payment.discountAmount !== null && payment.discountAmount.gt(0);
+
       if (payment.holdId) {
-        // Gọi API trừ tiền, chuyển tiền từ đóng băng sang trừ thật.
-        await this.walletClient.captureHold(payment.userId, payment.holdId);
+        // Gọi API trừ tiền, chuyển tiền từ đóng băng sang trừ thật (kèm bù từ PROMO nếu có).
+        await this.walletClient.captureHold(payment.userId, payment.holdId, hasSubsidy ? subsidyAmount : undefined);
+      } else if (hasSubsidy) {
+        await this.walletClient.settlePromoOnly({
+          referenceId: payment.id,
+          amount: subsidyAmount,
+          destinationUserId: payment.destinationOwnerType === 'MERCHANT' ? payment.destinationUserId ?? undefined : undefined,
+          destinationOwnerType: payment.destinationOwnerType === 'MERCHANT' ? 'MERCHANT' : 'SYSTEM',
+          note: `Voucher 100% subsidy (${payment.voucherCode ?? payment.id})`,
+        });
       }
 
       // Capture thành công -> chuyển sang SUCCESS, tiêu thụ voucher (nếu có), ghi outbox event PAYMENT_SUCCESS
@@ -764,9 +776,20 @@ export class PaymentService {
     }
 
     try {
-      // Gọi API sang wallet service (bỏ qua nếu finalAmount = 0 / holdId === null)
+      // Gọi API sang wallet service (kèm subsidyAmount nếu có voucher; nếu finalAmount = 0 -> gọi settlePromoOnly)
+      const subsidyAmount = payment.discountAmount ? payment.discountAmount.toFixed(2) : '0.00';
+      const hasSubsidy = payment.discountAmount !== null && payment.discountAmount.gt(0);
+
       if (payment.holdId) {
-        await this.walletClient.captureHold(payment.userId, payment.holdId);
+        await this.walletClient.captureHold(payment.userId, payment.holdId, hasSubsidy ? subsidyAmount : undefined);
+      } else if (hasSubsidy) {
+        await this.walletClient.settlePromoOnly({
+          referenceId: payment.id,
+          amount: subsidyAmount,
+          destinationUserId: payment.destinationOwnerType === 'MERCHANT' ? payment.destinationUserId ?? undefined : undefined,
+          destinationOwnerType: payment.destinationOwnerType === 'MERCHANT' ? 'MERCHANT' : 'SYSTEM',
+          note: `Voucher 100% subsidy (${payment.voucherCode ?? payment.id})`,
+        });
       }
 
       const completed = await prisma.$transaction(async (tx) => {

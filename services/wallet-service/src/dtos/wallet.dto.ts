@@ -38,6 +38,24 @@ export interface CreateHoldDto {
 
 export interface CaptureHoldDto {
   referenceId: string;
+  subsidyAmount?: string;
+}
+
+export interface PromoSettleDto {
+  referenceId: string;
+  amount: string;
+  destinationUserId?: string;
+  destinationOwnerType?: 'MERCHANT' | 'SYSTEM';
+  note?: string;
+}
+
+export interface PromoRefundDto {
+  referenceId: string;
+  originalReferenceId: string;
+  amount: string;
+  destinationUserId?: string;
+  destinationOwnerType?: 'MERCHANT' | 'SYSTEM';
+  note?: string;
 }
 
 export interface AdjustDto {

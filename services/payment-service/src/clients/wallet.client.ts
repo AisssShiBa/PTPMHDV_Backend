@@ -54,9 +54,61 @@ export class WalletClient {
     return this.request(userId, 'hold/extend', { referenceId, expiresAt });
   }
 
-  // Gọi trừ thật.
-  async captureHold(userId: string, referenceId: string) {
-    return this.request(userId, 'capture', { referenceId });
+  private async systemRequest(path: string, body: unknown) {
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/wallets/system/${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-internal-key': getInternalKey() },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      throw new DomainException(503, 'WALLET_UNAVAILABLE', 'Wallet temporarily unavailable');
+    }
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const { code, message, details, ...metadata } = json.error || {};
+      throw new DomainException(
+        response.status,
+        code || 'WALLET_ERROR',
+        message || 'Wallet rejected operation',
+        details ?? (Object.keys(metadata).length ? metadata : undefined)
+      );
+    }
+    return json.data;
+  }
+
+  // Gọi trừ thật (có hỗ trợ subsidyAmount từ ví SYSTEM/PROMO nếu có voucher).
+  async captureHold(userId: string, referenceId: string, subsidyAmount?: string) {
+    const body: Record<string, string> = { referenceId };
+    if (subsidyAmount && /^\d+(?:\.\d{1,2})?$/.test(subsidyAmount) && Number(subsidyAmount) > 0) {
+      body.subsidyAmount = subsidyAmount;
+    }
+    return this.request(userId, 'capture', body);
+  }
+
+  // Hạch toán bù 100% từ ví SYSTEM/PROMO sang SETTLEMENT/MERCHANT khi finalAmount = 0.
+  async settlePromoOnly(input: {
+    referenceId: string;
+    amount: string;
+    destinationUserId?: string;
+    destinationOwnerType?: 'MERCHANT' | 'SYSTEM';
+    note?: string;
+  }) {
+    return this.systemRequest('promo-settle', input);
+  }
+
+  // Hoàn tiền cho giao dịch giảm 100% (từ SETTLEMENT/MERCHANT về lại SYSTEM/PROMO).
+  async refundPromoOnly(input: {
+    referenceId: string;
+    originalReferenceId: string;
+    amount: string;
+    destinationUserId?: string;
+    destinationOwnerType?: 'MERCHANT' | 'SYSTEM';
+    note?: string;
+  }) {
+    return this.systemRequest('promo-refund', input);
   }
 
   // Gọi trả lại tiền hold (trường hợp thanh toán không được). => hold quay về 0

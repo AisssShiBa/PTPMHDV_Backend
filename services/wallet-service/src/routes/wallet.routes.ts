@@ -33,12 +33,16 @@ router.get('/transactions/lookup', requireInternalOrAdmin, walletController.look
 router.get('/me/ledger', walletController.getMeLedger);
 router.get('/me', walletController.getMe);
 
+// Internal promo subsidy settlement/refund routes (must precede /:userId/*)
+router.post('/system/promo-settle', requireInternalOrAdmin, validate(schemas.promoSettleSchema), walletController.promoSettle);
+router.post('/system/promo-refund', requireInternalOrAdmin, validate(schemas.promoRefundSchema), walletController.promoRefund);
+
 // Các tham số đường dẫn như :userId chỉ xuất hiện sau khi Express khớp vào đúng route.
 // Vẫn giữ chốt chặn ở cấp router cho các route lấy userId trong Body, còn kiểm tra :userId trên URL phải làm tại đây.
 router.get('/:userId/balance', requireOwnerOrAdmin, validate(schemas.ownerIdParamSchema.merge(schemas.ownerTypeQuerySchema)), walletController.getBalance);
 router.post('/:userId/hold', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.holdSchema), walletController.hold);
 router.post('/:userId/hold/extend', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.extendSchema), walletController.extend);
-router.post('/:userId/capture', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.referenceSchema), walletController.capture);
+router.post('/:userId/capture', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.captureSchema), walletController.capture);
 router.post('/:userId/release', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.referenceSchema), walletController.release);
 router.post('/:userId/refund', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.refundSchema), walletController.refund);
 router.post('/:userId/transfer', requireInternalOrAdmin, requireOwnerOrAdmin, validate(schemas.transferSchema), walletController.transfer);
