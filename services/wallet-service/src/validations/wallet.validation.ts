@@ -51,11 +51,44 @@ export const holdSchema = ownerIdParamSchema.merge(ownerTypeQuerySchema).merge(z
   }),
 }));
 
+export const nonNegativeAmountSchema = z.string()
+  .refine((val) => /^\d+(?:\.\d{1,2})?$/.test(val), {
+    message: "subsidyAmount phải là số không âm và tối đa 2 chữ số thập phân"
+  });
+
 export const referenceSchema = ownerIdParamSchema.merge(ownerTypeQuerySchema).merge(z.object({
   body: z.object({
     referenceId: z.string(),
   }),
 }));
+
+export const captureSchema = ownerIdParamSchema.merge(ownerTypeQuerySchema).merge(z.object({
+  body: z.object({
+    referenceId: z.string().min(1, 'referenceId is required'),
+    subsidyAmount: nonNegativeAmountSchema.optional(),
+  }),
+}));
+
+export const promoSettleSchema = z.object({
+  body: z.object({
+    referenceId: z.string().min(1, 'referenceId is required'),
+    amount: amountSchema,
+    destinationUserId: z.string().uuid().optional(),
+    destinationOwnerType: z.enum(['MERCHANT', 'SYSTEM']).optional(),
+    note: z.string().max(500).optional(),
+  }),
+});
+
+export const promoRefundSchema = z.object({
+  body: z.object({
+    referenceId: z.string().min(1, 'referenceId is required'),
+    originalReferenceId: z.string().min(1, 'originalReferenceId is required'),
+    amount: amountSchema,
+    destinationUserId: z.string().uuid().optional(),
+    destinationOwnerType: z.enum(['MERCHANT', 'SYSTEM']).optional(),
+    note: z.string().max(500).optional(),
+  }),
+});
 
 export const extendSchema = ownerIdParamSchema.merge(ownerTypeQuerySchema).merge(z.object({
   body: z.object({
@@ -81,7 +114,7 @@ export const creditDebitSchema = ownerIdParamSchema.merge(ownerTypeQuerySchema).
     transferType: z.enum(['TOPUP', 'PAYMENT', 'REFUND', 'P2P_TRANSFER', 'ADJUSTMENT'], {
       message: "transferType không hợp lệ"
     }).optional(),
-    systemCode: z.enum(['MAIN', 'FEE', 'CLEARING_TOPUP', 'SETTLEMENT']).optional(),
+    systemCode: z.enum(['MAIN', 'FEE', 'CLEARING_TOPUP', 'SETTLEMENT', 'PROMO']).optional(),
   }),
 }));
 

@@ -266,14 +266,39 @@ export const extend = async (req: Request, res: Response) => {
 export const capture = async (req: Request, res: Response) => {
   const userId = req.params.userId as string;
   const ownerType = (req.query.ownerType as string as OwnerType) || OwnerType.USER;
-  const { referenceId } = req.body;
-  const result = await walletHoldService.captureHold(userId, referenceId, ownerType);
+  const { referenceId, subsidyAmount } = req.body;
+  const result = await walletHoldService.captureHold(userId, referenceId, ownerType, subsidyAmount);
   res.json({
     success: true, data: {
       balance: decimalToString(result.balance),
       transactionId: result.transactionId,
       replayed: result.replayed,
     }
+  });
+};
+
+export const promoSettle = async (req: Request, res: Response) => {
+  const result = await walletHoldService.settlePromoOnly(req.body);
+  res.json({
+    success: true,
+    data: {
+      transactionId: result.transactionId,
+      replayed: result.replayed,
+      promoBalance: decimalToString(result.sourceWallet.balance),
+      destinationBalance: decimalToString(result.destinationWallet.balance),
+    },
+  });
+};
+
+export const promoRefund = async (req: Request, res: Response) => {
+  const result = await walletHoldService.refundPromoOnly(req.body);
+  res.json({
+    success: true,
+    data: {
+      transactionId: result.transactionId,
+      replayed: result.replayed,
+      promoBalance: decimalToString(result.destinationWallet.balance),
+    },
   });
 };
 

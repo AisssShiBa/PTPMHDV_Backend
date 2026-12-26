@@ -47,7 +47,7 @@ export async function processRefundEvent(
   claim: { id: string; lockToken: string },
   dependencies: {
     prismaClient?: PrismaClient;
-    walletClient?: Pick<WalletClient, 'refundCapture' | 'lookupTransaction'>;
+    walletClient?: Pick<WalletClient, 'refundCapture' | 'lookupTransaction'> & Partial<Pick<WalletClient, 'refundPromoOnly'>>;
   } = {}
 ): Promise<{ status: 'COMPLETED' | 'RETRY' | 'FAILED' | 'IGNORED' }> {
   const db = dependencies.prismaClient ?? prisma;
@@ -153,9 +153,20 @@ export async function processRefundEvent(
   // Gọi wallet để thực hiện hoàn tiền (bút toán ngược)
   const originalReferenceId = payment.holdId || payment.referenceId;
   const amountStr = new Prisma.Decimal(payment.amount).toFixed(2);
+  const discountDec = payment.discountAmount ? new Prisma.Decimal(payment.discountAmount) : new Prisma.Decimal(0);
+  const isPromoOnly = !payment.holdId && discountDec.gt(0);
 
   try {
-    const refundResult = await wallet.refundCapture(payment.userId, originalReferenceId, referenceId, amountStr);
+    const refundResult = isPromoOnly
+      ? await (wallet.refundPromoOnly ?? defaultWalletClient.refundPromoOnly.bind(defaultWalletClient))({
+          referenceId,
+          originalReferenceId: payment.id,
+          amount: discountDec.toFixed(2),
+          destinationUserId: payment.destinationOwnerType === 'MERCHANT' ? payment.destinationUserId ?? undefined : undefined,
+          destinationOwnerType: payment.destinationOwnerType === 'MERCHANT' ? 'MERCHANT' : 'SYSTEM',
+          note: `Refund 100% promo subsidy for ${payment.id}`,
+        })
+      : await wallet.refundCapture(payment.userId, originalReferenceId, referenceId, amountStr);
     const refundedAt = new Date();
     // Thành công.
     await db.$transaction(async (tx) => {
@@ -309,7 +320,7 @@ export async function processRefundEvent(
 export async function drainRefundOutbox(
   dependencies: {
     prismaClient?: PrismaClient;
-    walletClient?: Pick<WalletClient, 'refundCapture' | 'lookupTransaction'>;
+    walletClient?: Pick<WalletClient, 'refundCapture' | 'lookupTransaction'> & Partial<Pick<WalletClient, 'refundPromoOnly'>>;
   } = {}
 ): Promise<void> {
   const db = dependencies.prismaClient ?? prisma;

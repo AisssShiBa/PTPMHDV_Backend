@@ -1,4 +1,4 @@
-import { HoldStatus, OwnerType, Prisma, PrismaClient, SystemWalletCode, TransferType } from "@prisma/client";
+import { HoldStatus, LedgerDirection, OwnerType, Prisma, PrismaClient, SystemWalletCode, TransferType } from "@prisma/client";
 import { randomUUID } from "crypto";
 import { DomainException } from "../utils/domain.exception";
 import { assertWalletActive, conflict, decimalToString, insufficientBalance, money } from "../utils/wallet.helpers";
@@ -7,7 +7,7 @@ import { LimitService } from "./limit.service";
 import { getVnDay } from "../utils/timezone.helper";
 import { drainOutbox } from "../jobs/outbox.scheduler";
 
-const HttpStatus = { NOT_FOUND: 404, BAD_REQUEST: 400, CONFLICT: 409 };
+const HttpStatus = { NOT_FOUND: 404, BAD_REQUEST: 400, CONFLICT: 409, INTERNAL_SERVER_ERROR: 500 };
 // A hold may be pushed forward while its owner is still settling the payment,
 // but never indefinitely: past this lifetime the caller must capture or release.
 const HOLD_MAX_LIFETIME_MS = Number(process.env.WALLET_HOLD_MAX_LIFETIME_MS || 24 * 60 * 60 * 1000);
@@ -189,7 +189,13 @@ export class WalletHoldService {
     userId: string,
     referenceId: string,
     ownerType: OwnerType = OwnerType.USER,
+    subsidyAmountInput = '0',
   ) {
+    const subsidy = new Prisma.Decimal(subsidyAmountInput || '0');
+    if (!subsidy.isFinite() || subsidy.lt(0) || subsidy.decimalPlaces() > 2) {
+      throw new DomainException(HttpStatus.BAD_REQUEST, 'INVALID_AMOUNT', 'subsidyAmount must be non-negative and have at most 2 decimal places');
+    }
+
     // 1. Mở Transaction & Khóa tài khoản chống xung đột (Locking).
     const result = await prisma.$transaction(async (tx) => {
       const source = await tx.wallet.findUnique({ where: { userId_ownerType: { userId, ownerType } } });
@@ -199,15 +205,20 @@ export class WalletHoldService {
       const ids = [source.id];
       if (candidate.destinationWalletId) ids.push(candidate.destinationWalletId);
       else {
-        // Một lệnh giữ tiền mà không có ví nhận đích danh (no explicit destination)
-        // thì được hiểu là ràng buộc quyết toán (settlement-bound): lệnh rút tiền mặt
-        // (cash-out) và mọi khoản thanh toán dịch vụ khác trên nền tảng sẽ được quyết 
-        // toán chuyển vào ví SYSTEM SETTLEMENT (theo kế hoạch mục 5.4 nhiệm vụ K12).
-        // Ví MAIN của ệ thống sẽ chỉ giữ vai trò mặc định cho các bút toán điều chỉnh
-        // của Admin mà thôi.
         const system = await tx.wallet.findUniqueOrThrow({ where: { systemCode: CAPTURE_SYSTEM_CODE } });
         ids.push(system.id);
       }
+
+      let promoWalletId: number | null = null;
+      if (subsidy.gt(0) || candidate.subsidyAmount.gt(0)) {
+        const promoWallet = await tx.wallet.findUnique({ where: { systemCode: SystemWalletCode.PROMO } });
+        if (!promoWallet) {
+          throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, 'SYSTEM_WALLET_NOT_FOUND', 'System wallet PROMO missing');
+        }
+        promoWalletId = promoWallet.id;
+        ids.push(promoWallet.id);
+      }
+
       const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, ids); // Khóa ví.
       const wallet = wallets[source.id];
       const hold = await tx.walletHold.findUnique({
@@ -218,6 +229,9 @@ export class WalletHoldService {
       if (!hold) throw new DomainException(HttpStatus.NOT_FOUND, "HOLD_NOT_FOUND", "Hold was not found");
 
       if (hold.status === HoldStatus.CAPTURED) {
+        if (!hold.subsidyAmount.equals(subsidy)) {
+          throw conflict("REFERENCE_ID_REUSED", "referenceId was used with a different subsidyAmount");
+        }
         return { expired: false as const, balance: wallet.balance, transactionId: hold.transactionId, replayed: true };
       }
 
@@ -268,28 +282,39 @@ export class WalletHoldService {
       // 4. Thực hiện chuyển tiền số cái & cập nhật CAPTURED.
       let destWallet;
       if (hold.destinationWalletId) {
-        const found = await tx.wallet.findUnique({ where: { id: hold.destinationWalletId } });
-        if (!found) throw new DomainException(HttpStatus.NOT_FOUND, "DESTINATION_NOT_FOUND", "Destination wallet not found");
-        destWallet = found;
+        destWallet = wallets[hold.destinationWalletId];
+        if (!destWallet) throw new DomainException(HttpStatus.NOT_FOUND, "DESTINATION_NOT_FOUND", "Destination wallet not found");
       } else {
-        // Khóa ví.
-        destWallet = await this.ledgerService.getSystemWalletTx(tx, CAPTURE_SYSTEM_CODE);
+        const system = await tx.wallet.findUniqueOrThrow({ where: { systemCode: CAPTURE_SYSTEM_CODE } });
+        destWallet = wallets[system.id];
       }
 
-      const movement = await this.ledgerService.moveMoneyTxInternal(tx, {
-        fromWallet: wallet,
-        toWallet: destWallet,
-        amount: hold.amount,
-        referenceId,
-        transferType: TransferType.PAYMENT,
-        consumeHeldFrom: true,
-      });
+      const movement = subsidy.gt(0) && promoWalletId !== null
+        ? await this.ledgerService.moveMoneyWithSubsidyTxInternal(tx, {
+            fromWallet: wallet,
+            promoWallet: wallets[promoWalletId],
+            toWallet: destWallet,
+            userAmount: hold.amount,
+            subsidyAmount: subsidy,
+            referenceId,
+            transferType: TransferType.PAYMENT,
+            consumeHeldFrom: true,
+          })
+        : await this.ledgerService.moveMoneyTxInternal(tx, {
+            fromWallet: wallet,
+            toWallet: destWallet,
+            amount: hold.amount,
+            referenceId,
+            transferType: TransferType.PAYMENT,
+            consumeHeldFrom: true,
+          });
 
       await tx.walletHold.update({
         where: { id: hold.id },
         data: {
           status: HoldStatus.CAPTURED,
-          transactionId: movement.transactionId
+          transactionId: movement.transactionId,
+          subsidyAmount: subsidy,
         }
       });
 
@@ -614,8 +639,17 @@ export class WalletHoldService {
         destWalletId = system.id;
       }
 
-      // 4. Khóa cả hai ví theo thứ tự nhất quán để tránh deadlock
+      // 4. Khóa các ví theo thứ tự nhất quán để tránh deadlock
       const ids = [source.id, destWalletId];
+      let promoWalletId: number | null = null;
+      if (candidate.subsidyAmount.gt(0)) {
+        const promoWallet = await tx.wallet.findUnique({ where: { systemCode: SystemWalletCode.PROMO } });
+        if (!promoWallet) {
+          throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, 'SYSTEM_WALLET_NOT_FOUND', 'System wallet PROMO missing');
+        }
+        promoWalletId = promoWallet.id;
+        ids.push(promoWallet.id);
+      }
       const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, ids);
       const lockedSource = wallets[source.id];
       const lockedFrom = wallets[destWalletId];
@@ -663,24 +697,35 @@ export class WalletHoldService {
       }
 
       // 8. Kiểm tra số dư ví bị trừ (INSUFFICIENT_FUNDS)
+      const totalRefundAmount = hold.amount.add(hold.subsidyAmount);
       const available = lockedFrom.balance.sub(lockedFrom.heldBalance);
-      if (lockedFrom.ownerType !== OwnerType.SYSTEM && available.lt(reqAmount)) {
+      if (lockedFrom.ownerType !== OwnerType.SYSTEM && available.lt(totalRefundAmount)) {
         throw new DomainException(422, 'INSUFFICIENT_FUNDS', 'Insufficient available balance for refund', {
           available: decimalToString(available),
-          required: decimalToString(reqAmount),
-          missing: decimalToString(reqAmount.sub(available)),
+          required: decimalToString(totalRefundAmount),
+          missing: decimalToString(totalRefundAmount.sub(available)),
         });
       }
 
-      // 9. Thực hiện bút toán đảo chiều (Debit lockedFrom, Credit lockedSource)
-      const movement = await this.ledgerService.moveMoneyTxInternal(tx, {
-        fromWallet: lockedFrom,
-        toWallet: lockedSource,
-        amount: reqAmount,
-        referenceId: input.referenceId,
-        transferType: TransferType.REFUND,
-        note: `Refund for ${input.originalReferenceId}`,
-      });
+      // 9. Thực hiện bút toán đảo chiều (2 chân hoặc 3 chân nếu có subsidyAmount)
+      const movement = hold.subsidyAmount.gt(0) && promoWalletId !== null
+        ? await this.ledgerService.reverseMoneyWithSubsidyTxInternal(tx, {
+            fromWallet: lockedFrom,
+            toWallet: lockedSource,
+            promoWallet: wallets[promoWalletId],
+            userAmount: hold.amount,
+            subsidyAmount: hold.subsidyAmount,
+            referenceId: input.referenceId,
+            note: `Refund for ${input.originalReferenceId}`,
+          })
+        : await this.ledgerService.moveMoneyTxInternal(tx, {
+            fromWallet: lockedFrom,
+            toWallet: lockedSource,
+            amount: reqAmount,
+            referenceId: input.referenceId,
+            transferType: TransferType.REFUND,
+            note: `Refund for ${input.originalReferenceId}`,
+          });
 
       // 10. Cập nhật trạng thái WalletHold thành REFUNDED
       await tx.walletHold.update({
@@ -701,6 +746,138 @@ export class WalletHoldService {
         createdAt: new Date(),
         replayed: movement.replayed,
       };
+    }, { maxWait: 15000, timeout: 25000 });
+
+    void drainOutbox().catch(error => {
+      console.error('[Wallet Outbox] Post-commit drain failed', error instanceof Error ? error.message : 'unknown error');
+    });
+
+    return result;
+  }
+
+  /**
+   * Hạch toán bù 100% từ ví SYSTEM/PROMO sang SETTLEMENT hoặc MERCHANT (khi finalAmount = 0).
+   */
+  async settlePromoOnly(input: {
+    referenceId: string;
+    amount: string;
+    destinationUserId?: string;
+    destinationOwnerType?: 'MERCHANT' | 'SYSTEM';
+    note?: string;
+  }) {
+    const amount = money(input.amount);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const promoWallet = await tx.wallet.findUnique({ where: { systemCode: SystemWalletCode.PROMO } });
+      if (!promoWallet) {
+        throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, 'SYSTEM_WALLET_NOT_FOUND', 'System wallet PROMO missing');
+      }
+
+      let destWalletId: number;
+      if (input.destinationUserId && input.destinationOwnerType === 'MERCHANT') {
+        const merchantWallet = await tx.wallet.findFirst({
+          where: { userId: input.destinationUserId, ownerType: OwnerType.MERCHANT },
+          select: { id: true },
+        });
+        if (!merchantWallet) {
+          throw new DomainException(HttpStatus.NOT_FOUND, 'DESTINATION_NOT_FOUND', 'Destination merchant wallet not found');
+        }
+        destWalletId = merchantWallet.id;
+      } else {
+        const settlementWallet = await tx.wallet.findUnique({
+          where: { systemCode: CAPTURE_SYSTEM_CODE },
+          select: { id: true },
+        });
+        if (!settlementWallet) {
+          throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, 'SYSTEM_WALLET_NOT_FOUND', 'System wallet SETTLEMENT missing');
+        }
+        destWalletId = settlementWallet.id;
+      }
+
+      const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, [promoWallet.id, destWalletId]);
+      const lockedPromo = wallets[promoWallet.id];
+      const lockedDest = wallets[destWalletId];
+
+      if (process.env.PROMO_ENFORCE_BUDGET === 'true' && lockedPromo.balance.lt(amount)) {
+        throw new DomainException(422, 'PROMO_BUDGET_EXCEEDED', 'Promo wallet does not have enough budget');
+      }
+
+      return await this.ledgerService.moveMoneyTxInternal(tx, {
+        fromWallet: lockedPromo,
+        toWallet: lockedDest,
+        amount,
+        referenceId: input.referenceId,
+        transferType: TransferType.PAYMENT,
+        note: input.note || `Voucher 100% subsidy for ${input.referenceId}`,
+      });
+    }, { maxWait: 15000, timeout: 25000 });
+
+    void drainOutbox().catch(error => {
+      console.error('[Wallet Outbox] Post-commit drain failed', error instanceof Error ? error.message : 'unknown error');
+    });
+
+    return result;
+  }
+
+  /**
+   * Hoàn tiền cho giao dịch giảm 100% (từ SETTLEMENT/MERCHANT về lại SYSTEM/PROMO).
+   */
+  async refundPromoOnly(input: {
+    referenceId: string;
+    originalReferenceId: string;
+    amount: string;
+    destinationUserId?: string;
+    destinationOwnerType?: 'MERCHANT' | 'SYSTEM';
+    note?: string;
+  }) {
+    const amount = money(input.amount);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const promoWallet = await tx.wallet.findUnique({ where: { systemCode: SystemWalletCode.PROMO } });
+      if (!promoWallet) {
+        throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, 'SYSTEM_WALLET_NOT_FOUND', 'System wallet PROMO missing');
+      }
+
+      let sourceWalletId: number;
+      if (input.destinationUserId && input.destinationOwnerType === 'MERCHANT') {
+        const merchantWallet = await tx.wallet.findFirst({
+          where: { userId: input.destinationUserId, ownerType: OwnerType.MERCHANT },
+          select: { id: true },
+        });
+        if (!merchantWallet) {
+          throw new DomainException(HttpStatus.NOT_FOUND, 'DESTINATION_NOT_FOUND', 'Destination merchant wallet not found');
+        }
+        sourceWalletId = merchantWallet.id;
+      } else {
+        const settlementWallet = await tx.wallet.findUnique({
+          where: { systemCode: CAPTURE_SYSTEM_CODE },
+          select: { id: true },
+        });
+        if (!settlementWallet) {
+          throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, 'SYSTEM_WALLET_NOT_FOUND', 'System wallet SETTLEMENT missing');
+        }
+        sourceWalletId = settlementWallet.id;
+      }
+
+      const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, [sourceWalletId, promoWallet.id]);
+      const lockedSource = wallets[sourceWalletId];
+      const lockedPromo = wallets[promoWallet.id];
+
+      const originalEntry = await tx.ledgerEntry.findUnique({
+        where: { walletId_referenceId: { walletId: lockedPromo.id, referenceId: input.originalReferenceId } },
+      });
+      if (!originalEntry || originalEntry.direction !== LedgerDirection.DEBIT || !originalEntry.amount.equals(amount)) {
+        throw new DomainException(HttpStatus.NOT_FOUND, 'CAPTURE_NOT_FOUND', 'Original promo subsidy capture not found');
+      }
+
+      return await this.ledgerService.moveMoneyTxInternal(tx, {
+        fromWallet: lockedSource,
+        toWallet: lockedPromo,
+        amount,
+        referenceId: input.referenceId,
+        transferType: TransferType.REFUND,
+        note: input.note || `Refund 100% promo subsidy for ${input.originalReferenceId}`,
+      });
     }, { maxWait: 15000, timeout: 25000 });
 
     void drainOutbox().catch(error => {
