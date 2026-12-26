@@ -98,6 +98,16 @@ export async function generateNextDaySchedules(now = new Date()): Promise<{
   }
 }
 
+function normalizeVietnamese(value?: string): string {
+  return (value ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+}
+
 export async function searchTravelSchedules(filter: {
   kind?: TravelKind
   from?: string
@@ -129,19 +139,18 @@ export async function searchTravelSchedules(filter: {
     }
   }
 
-  const fromQuery = filter.from?.trim().toLowerCase() ?? ''
-  const toQuery = filter.to?.trim().toLowerCase() ?? ''
+  const fromQuery = normalizeVietnamese(filter.from)
+  const toQuery = normalizeVietnamese(filter.to)
 
   return rows
     .filter((item) => {
-      if (
-        fromQuery &&
-        !item.fromLocation.toLowerCase().includes(fromQuery) &&
-        !item.operator.toLowerCase().includes(fromQuery)
-      ) {
+      const itemFrom = normalizeVietnamese(item.fromLocation)
+      const itemTo = normalizeVietnamese(item.toLocation)
+      const itemOperator = normalizeVietnamese(item.operator)
+      if (fromQuery && !itemFrom.includes(fromQuery) && !itemOperator.includes(fromQuery)) {
         return false
       }
-      if (toQuery && !item.toLocation.toLowerCase().includes(toQuery)) return false
+      if (toQuery && !itemTo.includes(toQuery)) return false
       return true
     })
     .map(toTravelRoute)
