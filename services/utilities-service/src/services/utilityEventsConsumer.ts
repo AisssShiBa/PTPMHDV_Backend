@@ -36,9 +36,33 @@ export async function handleUtilityEvent(
   if (!paymentId) return
 
   const order = await transaction.prisma.utilityOrder.findUnique({ where: { paymentId } })
-  // Payments that do not belong to a utilities order are acknowledged and
-  // ignored; they are not errors and must not be retried forever.
-  if (!order) return
+  // If payment belongs to a travel booking (BUS/TRAIN/MOVIE), transition booking status idempotently.
+  if (!order) {
+    const booking = await transaction.prisma.travelBooking.findUnique({ where: { paymentId } })
+    if (!booking) return
+
+    if (event.eventType === 'payment.succeeded') {
+      await transaction.prisma.travelBooking.updateMany({
+        where: { id: booking.id, status: 'PENDING_PAYMENT' },
+        data: { status: 'CONFIRMED', bookedAt: new Date() },
+      })
+      return
+    }
+    if (event.eventType === 'payment.refunded') {
+      await transaction.prisma.travelBooking.updateMany({
+        where: { id: booking.id, status: { in: ['CONFIRMED', 'PENDING_PAYMENT'] } },
+        data: { status: 'REFUNDED' },
+      })
+      return
+    }
+    const nextStatus = event.eventType === 'payment.expired' ? 'EXPIRED' : 'FAILED'
+    const reason = event.eventType === 'payment.expired' ? 'PAYMENT_EXPIRED' : 'PAYMENT_FAILED'
+    await transaction.prisma.travelBooking.updateMany({
+      where: { id: booking.id, status: 'PENDING_PAYMENT' },
+      data: { status: nextStatus, failureReason: reason },
+    })
+    return
+  }
 
   if (event.eventType === 'payment.refunded') {
     const result = await transaction.prisma.utilityOrder.updateMany({

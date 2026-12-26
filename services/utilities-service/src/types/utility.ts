@@ -7,7 +7,7 @@ export type ProviderOutcome =
 
 export type CheckoutRequest = {
   amount: string
-  type: 'PHONE_TOPUP' | 'BILL_PAYMENT'
+  type: 'PHONE_TOPUP' | 'BILL_PAYMENT' | 'BUS_TICKET' | 'TRAIN_TICKET' | 'MOVIE_TICKET'
   referenceId: string
   idempotencyKey: string
   voucherCode?: string

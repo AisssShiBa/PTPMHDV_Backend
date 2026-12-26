@@ -117,9 +117,10 @@ model Bill {
 model TravelBooking {
   id             String   @id @default(uuid())
   userId         String   @map("user_id")
-  paymentId      String   @unique @map("payment_id")
+  paymentId      String?  @unique @map("payment_id")
   bookingCode    String   @unique @map("booking_code")
   kind           String
+  status         String   @default("PENDING_PAYMENT")
   operator       String
   routeCode      String   @map("route_code")
   fromLocation   String   @map("from_location")
@@ -130,10 +131,19 @@ model TravelBooking {
   passengerName  String   @map("passenger_name")
   passengerPhone String   @map("passenger_phone")
   seatOrClass    String   @map("seat_or_class")
+  seatCount      Int      @default(1) @map("seat_count")
   amount         Decimal  @db.Decimal(20, 2)
+  discountAmount Decimal  @default(0) @map("discount_amount") @db.Decimal(20, 2)
+  finalAmount    Decimal  @default(0) @map("final_amount") @db.Decimal(20, 2)
+  voucherCode    String?  @map("voucher_code")
+  idempotencyKey String?  @map("idempotency_key")
+  payloadHash    String?  @map("payload_hash")
+  failureReason  String?  @map("failure_reason")
   bookedAt       DateTime @default(now()) @map("booked_at")
   createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
 
+  @@unique([userId, idempotencyKey])
   @@index([userId, createdAt])
   @@map("travel_bookings")
 }
