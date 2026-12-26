@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { Prisma, UtilityOrder, UtilityOrderStatus, UtilityType } from '@prisma/client'
 import { prisma } from '../config/prisma'
 import { HttpError, isUniqueConstraintError } from '../utils/errors'
-import { discountFor } from '../utils/money'
 import type { PaymentClient } from '../types/utility'
 import { PaymentClientError } from './paymentClient'
 import { enqueueUtilityOutcome } from './utilityOutbox'
@@ -124,7 +123,7 @@ export async function createUtilityOrder(
               type: input.type,
               status: 'PENDING_PAYMENT',
               amount: new Prisma.Decimal(input.amount),
-              discountAmount: new Prisma.Decimal(discountFor(input.amount).toString()),
+              discountAmount: new Prisma.Decimal(0),
               target: input.target,
               providerCode: input.providerCode ?? null,
               idempotencyKey: input.idempotencyKey,
