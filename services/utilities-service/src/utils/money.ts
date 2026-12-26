@@ -1,4 +1,3 @@
-export const DISCOUNT_PERCENT = 3n
 export const VALID_AMOUNTS = ['10000', '20000', '50000', '100000', '200000', '500000'] as const
 export const PHONE_PATTERN = /^(0|\+84)(3|5|7|8|9)\d{8}$/
 
@@ -8,10 +7,6 @@ export function normalisePhone(value: string): string {
 
 export function isAllowedAmount(value: string): boolean {
   return (VALID_AMOUNTS as readonly string[]).includes(value)
-}
-
-export function discountFor(amount: string): bigint {
-  return (BigInt(amount) * DISCOUNT_PERCENT) / 100n
 }
 
 export function amountToIntegerString(value: { toFixed(fractionDigits: number): string }): string {

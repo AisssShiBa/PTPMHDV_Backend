@@ -23,28 +23,21 @@ const topup = (
     .set('Idempotency-Key', key)
     .send(body)
 
-test('a new order stores the 3% discount as an integer and never moves money itself', async () => {
+test('a new order defaults discountAmount to 0 when no voucher is applied', async () => {
   const { app, paymentClient } = testApp()
   const response = await topup(app, { phone: '0912345600', amount: '50000' })
   assert.equal(response.status, 201)
-  assert.equal(response.body.data.discountAmount, '1500')
+  assert.equal(response.body.data.discountAmount, '0')
   assert.equal(response.body.data.status, 'PENDING_PAYMENT')
   assert.equal(paymentClient.checkouts.length, 1)
 })
 
-test('discount uses floor(amount * 3 / 100) for every denomination', async () => {
-  const expected: Record<string, string> = {
-    '10000': '300',
-    '20000': '600',
-    '50000': '1500',
-    '100000': '3000',
-    '200000': '6000',
-    '500000': '15000'
-  }
+test('discountAmount remains 0 across all denominations without voucher', async () => {
+  const denominations = ['10000', '20000', '50000', '100000', '200000', '500000']
   const { app } = testApp()
-  for (const [amount, discount] of Object.entries(expected)) {
+  for (const amount of denominations) {
     const response = await topup(app, { phone: '0912345600', amount }, `key-${amount}`)
-    assert.equal(response.body.data.discountAmount, discount, amount)
+    assert.equal(response.body.data.discountAmount, '0', amount)
   }
 })
 
