@@ -62,14 +62,19 @@ export async function s12(ctx, accounts) {
 }
 export async function s13(ctx, accounts) {
   const user = await account(ctx, 's13')
-  await call(ctx, '/users/by-auth/' + accounts.binh.id, {
-    method: 'PUT', token: accounts.binh.token, body: { fullName: 'Nguyễn Văn Bình' }
+  const userPhone = '093' + String(Date.now()).slice(-7)
+  const binhPhone = '094' + String(Date.now()).slice(-7)
+  await call(ctx, '/users/by-auth/' + user.id, {
+    method: 'PUT', token: user.token, body: { phone: userPhone }
   })
-  const path = '/users/lookup?q=' + encodeURIComponent(accounts.binh.email)
+  await call(ctx, '/users/by-auth/' + accounts.binh.id, {
+    method: 'PUT', token: accounts.binh.token, body: { fullName: 'Nguyễn Văn Bình', phone: binhPhone }
+  })
+  const path = '/users/lookup?q=' + encodeURIComponent(binhPhone)
   const found = await call(ctx, path, { token: user.token })
   assert.deepEqual(found.data, { authUserId: accounts.binh.id, maskedName: 'Nguyễn V. B.' })
-  const missing = await call(ctx, '/users/lookup?q=missing-' + uuid(), { token: user.token, expected: 404 })
-  const self = await call(ctx, '/users/lookup?q=' + encodeURIComponent(user.email), { token: user.token, expected: 404 })
+  const missing = await call(ctx, '/users/lookup?q=0900000000', { token: user.token, expected: 404 })
+  const self = await call(ctx, '/users/lookup?q=' + encodeURIComponent(userPhone), { token: user.token, expected: 404 })
   assert.deepEqual(self.error, missing.error)
   for (let i = 0; i < 7; i++) await call(ctx, path, { token: user.token })
   const limited = await call(ctx, path, { token: user.token, expected: 429 })
