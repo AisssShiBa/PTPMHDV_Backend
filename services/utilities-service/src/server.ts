@@ -5,6 +5,7 @@ import { startUtilityEventsConsumer } from './services/utilityEventsConsumer'
 import { createRecoveryJob } from './services/recoveryService'
 import { startUtilityOutboxPublisher } from './services/utilityOutbox'
 import { BillProviderService, PrismaBillRepository } from './services/billProviderService'
+import { generateNextDaySchedules } from './services/travelScheduleService'
 
 const dependencies = createDefaultAppOptions()
 const app = createUtilityApp(dependencies)
@@ -50,11 +51,30 @@ async function start() {
     billGenTimer = setInterval(() => void runBillGeneration(), env.billGenIntervalMs)
   }
 
+  const runTravelScheduleGeneration = async () => {
+    try {
+      const res = await generateNextDaySchedules()
+      if (res.createdCount > 0) {
+        console.log(
+          `[utilities-service] Generated ${res.createdCount} travel schedules for ${res.datesSeeded.join(', ')}`
+        )
+      }
+    } catch (err) {
+      console.error('[utilities-service] Travel schedule generation failed:', err)
+    }
+  }
+  let travelGenTimer: NodeJS.Timeout | undefined
+  if (env.travelGenEnabled) {
+    void runTravelScheduleGeneration()
+    travelGenTimer = setInterval(() => void runTravelScheduleGeneration(), env.travelGenIntervalMs)
+  }
+
   let stopping = false
   const shutdown = () => {
     if (stopping) return
     stopping = true
     if (billGenTimer) clearInterval(billGenTimer)
+    if (travelGenTimer) clearInterval(travelGenTimer)
     recovery?.stop()
     publisherStop.abort()
     server.close(async () => {

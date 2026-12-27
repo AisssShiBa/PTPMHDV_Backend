@@ -341,6 +341,324 @@ export class LedgerService {
     };
   }
 
+  /**
+   * Double-entry 3-leg movement for voucher-subsidized payments:
+   * - DEBIT USER (userAmount, consuming heldBalance when consumeHeldFrom is true)
+   * - DEBIT SYSTEM/PROMO (subsidyAmount)
+   * - CREDIT DEST (userAmount + subsidyAmount)
+   */
+  async moveMoneyWithSubsidyTxInternal(tx: Prisma.TransactionClient, input: {
+    fromWallet: Wallet;
+    promoWallet: Wallet;
+    toWallet: Wallet;
+    userAmount: Prisma.Decimal;
+    subsidyAmount: Prisma.Decimal;
+    referenceId: string;
+    transferType: TransferType;
+    consumeHeldFrom?: boolean;
+    note?: string;
+  }) {
+    const { fromWallet, promoWallet, toWallet, userAmount, subsidyAmount } = input;
+    const totalAmount = userAmount.add(subsidyAmount);
+
+    const replayUser = await tx.ledgerEntry.findUnique({
+      where: { walletId_referenceId: { walletId: fromWallet.id, referenceId: input.referenceId } }
+    });
+    const replayPromo = await tx.ledgerEntry.findUnique({
+      where: { walletId_referenceId: { walletId: promoWallet.id, referenceId: input.referenceId } }
+    });
+
+    if (replayUser || replayPromo) {
+      if (
+        !replayUser ||
+        !replayPromo ||
+        replayUser.direction !== LedgerDirection.DEBIT ||
+        replayPromo.direction !== LedgerDirection.DEBIT ||
+        replayUser.transferType !== input.transferType ||
+        replayPromo.transferType !== input.transferType ||
+        !replayUser.amount.equals(userAmount) ||
+        !replayPromo.amount.equals(subsidyAmount)
+      ) {
+        throw conflict("REFERENCE_ID_REUSED", "referenceId was used with a different operation");
+      }
+
+      const [fromWalletDb, promoWalletDb, toWalletDb] = await Promise.all([
+        tx.wallet.findUnique({ where: { id: fromWallet.id } }),
+        tx.wallet.findUnique({ where: { id: promoWallet.id } }),
+        tx.wallet.findUnique({ where: { id: toWallet.id } }),
+      ]);
+
+      return {
+        sourceWallet: fromWalletDb!,
+        promoWallet: promoWalletDb!,
+        destinationWallet: toWalletDb!,
+        transactionId: replayUser.transactionId,
+        replayed: true,
+      };
+    }
+
+    assertWalletActive(fromWallet, false);
+    assertWalletActive(promoWallet, false);
+    assertWalletActive(toWallet, false);
+
+    if (fromWallet.currency !== toWallet.currency || promoWallet.currency !== toWallet.currency) {
+      throw conflict("CURRENCY_MISMATCH", "Wallet currencies must match");
+    }
+
+    if (process.env.PROMO_ENFORCE_BUDGET === 'true' && promoWallet.balance.lt(subsidyAmount)) {
+      throw new DomainException(422, "PROMO_BUDGET_EXCEEDED", "Promo wallet does not have enough budget");
+    }
+
+    if (input.consumeHeldFrom) {
+      if (fromWallet.heldBalance.lt(userAmount)) {
+        throw conflict("HOLD_BALANCE_INCONSISTENT", "Hold amount exceeds held balance");
+      }
+      await tx.wallet.update({
+        where: { id: fromWallet.id },
+        data: { heldBalance: { decrement: userAmount } }
+      });
+    } else if (fromWallet.ownerType !== OwnerType.SYSTEM && fromWallet.balance.sub(fromWallet.heldBalance).lt(userAmount)) {
+      throw insufficientBalance();
+    }
+
+    const updatedSource = await tx.wallet.update({
+      where: { id: fromWallet.id },
+      data: { balance: { decrement: userAmount } }
+    });
+
+    const updatedPromo = await tx.wallet.update({
+      where: { id: promoWallet.id },
+      data: { balance: { decrement: subsidyAmount } }
+    });
+
+    const updatedDest = await tx.wallet.update({
+      where: { id: toWallet.id },
+      data: { balance: { increment: totalAmount } }
+    });
+
+    const transactionId = randomUUID();
+
+    await tx.ledgerEntry.create({
+      data: {
+        transactionId,
+        walletId: fromWallet.id,
+        direction: LedgerDirection.DEBIT,
+        amount: userAmount,
+        balanceAfter: updatedSource.balance,
+        referenceId: input.referenceId,
+        transferType: input.transferType,
+        note: input.note,
+      }
+    });
+
+    await tx.ledgerEntry.create({
+      data: {
+        transactionId,
+        walletId: promoWallet.id,
+        direction: LedgerDirection.DEBIT,
+        amount: subsidyAmount,
+        balanceAfter: updatedPromo.balance,
+        referenceId: input.referenceId,
+        transferType: input.transferType,
+        note: input.note || `Voucher subsidy for ${input.referenceId}`,
+      }
+    });
+
+    await tx.ledgerEntry.create({
+      data: {
+        transactionId,
+        walletId: toWallet.id,
+        direction: LedgerDirection.CREDIT,
+        amount: totalAmount,
+        balanceAfter: updatedDest.balance,
+        referenceId: input.referenceId,
+        transferType: input.transferType,
+        note: input.note,
+      }
+    });
+
+    if (fromWallet.ownerType === OwnerType.USER && fromWallet.userId) {
+      await tx.walletOutboxEvent.create({
+        data: {
+          topic: 'wallet.balance_deducted',
+          payload: {
+            userId: fromWallet.userId,
+            amount: decimalToString(userAmount),
+            balanceAfter: decimalToString(updatedSource.balance),
+            transferType: input.transferType,
+            isPeerTransfer: false,
+            referenceId: input.referenceId,
+            transactionId,
+            note: input.note || '',
+          }
+        }
+      });
+    }
+
+    if ((toWallet.ownerType === OwnerType.USER || toWallet.ownerType === OwnerType.MERCHANT) && toWallet.userId) {
+      await tx.walletOutboxEvent.create({
+        data: {
+          topic: 'wallet.balance_added',
+          payload: {
+            userId: toWallet.userId,
+            amount: decimalToString(totalAmount),
+            balanceAfter: decimalToString(updatedDest.balance),
+            transferType: input.transferType,
+            isPeerTransfer: false,
+            referenceId: input.referenceId,
+            transactionId,
+            note: input.note || '',
+          }
+        }
+      });
+    }
+
+    return {
+      sourceWallet: updatedSource,
+      promoWallet: updatedPromo,
+      destinationWallet: updatedDest,
+      transactionId,
+      replayed: false,
+    };
+  }
+
+  /**
+   * Double-entry 3-leg reversal for subsidized payments:
+   * - DEBIT DEST (userAmount + subsidyAmount)
+   * - CREDIT USER (userAmount)
+   * - CREDIT SYSTEM/PROMO (subsidyAmount)
+   */
+  async reverseMoneyWithSubsidyTxInternal(tx: Prisma.TransactionClient, input: {
+    fromWallet: Wallet;
+    toWallet: Wallet;
+    promoWallet: Wallet;
+    userAmount: Prisma.Decimal;
+    subsidyAmount: Prisma.Decimal;
+    referenceId: string;
+    note?: string;
+  }) {
+    const { fromWallet, toWallet, promoWallet, userAmount, subsidyAmount } = input;
+    const totalAmount = userAmount.add(subsidyAmount);
+
+    const replay = await tx.ledgerEntry.findUnique({
+      where: { walletId_referenceId: { walletId: fromWallet.id, referenceId: input.referenceId } }
+    });
+
+    if (replay) {
+      if (
+        replay.direction !== LedgerDirection.DEBIT ||
+        replay.transferType !== TransferType.REFUND ||
+        !replay.amount.equals(totalAmount)
+      ) {
+        throw conflict("REFERENCE_ID_REUSED", "referenceId was used with a different operation");
+      }
+
+      const [fromWalletDb, toWalletDb, promoWalletDb] = await Promise.all([
+        tx.wallet.findUnique({ where: { id: fromWallet.id } }),
+        tx.wallet.findUnique({ where: { id: toWallet.id } }),
+        tx.wallet.findUnique({ where: { id: promoWallet.id } }),
+      ]);
+
+      return {
+        sourceWallet: fromWalletDb!,
+        destinationWallet: toWalletDb!,
+        promoWallet: promoWalletDb!,
+        transactionId: replay.transactionId,
+        replayed: true,
+      };
+    }
+
+    assertWalletActive(fromWallet, false);
+    assertWalletActive(toWallet, false);
+    assertWalletActive(promoWallet, false);
+
+    if (fromWallet.currency !== toWallet.currency || promoWallet.currency !== toWallet.currency) {
+      throw conflict("CURRENCY_MISMATCH", "Wallet currencies must match");
+    }
+
+    const updatedFrom = await tx.wallet.update({
+      where: { id: fromWallet.id },
+      data: { balance: { decrement: totalAmount } }
+    });
+
+    const updatedTo = await tx.wallet.update({
+      where: { id: toWallet.id },
+      data: { balance: { increment: userAmount } }
+    });
+
+    const updatedPromo = await tx.wallet.update({
+      where: { id: promoWallet.id },
+      data: { balance: { increment: subsidyAmount } }
+    });
+
+    const transactionId = randomUUID();
+
+    await tx.ledgerEntry.create({
+      data: {
+        transactionId,
+        walletId: fromWallet.id,
+        direction: LedgerDirection.DEBIT,
+        amount: totalAmount,
+        balanceAfter: updatedFrom.balance,
+        referenceId: input.referenceId,
+        transferType: TransferType.REFUND,
+        note: input.note,
+      }
+    });
+
+    await tx.ledgerEntry.create({
+      data: {
+        transactionId,
+        walletId: toWallet.id,
+        direction: LedgerDirection.CREDIT,
+        amount: userAmount,
+        balanceAfter: updatedTo.balance,
+        referenceId: input.referenceId,
+        transferType: TransferType.REFUND,
+        note: input.note,
+      }
+    });
+
+    await tx.ledgerEntry.create({
+      data: {
+        transactionId,
+        walletId: promoWallet.id,
+        direction: LedgerDirection.CREDIT,
+        amount: subsidyAmount,
+        balanceAfter: updatedPromo.balance,
+        referenceId: input.referenceId,
+        transferType: TransferType.REFUND,
+        note: input.note || `Refund voucher subsidy for ${input.referenceId}`,
+      }
+    });
+
+    if (toWallet.ownerType === OwnerType.USER && toWallet.userId) {
+      await tx.walletOutboxEvent.create({
+        data: {
+          topic: 'wallet.balance_added',
+          payload: {
+            userId: toWallet.userId,
+            amount: decimalToString(userAmount),
+            balanceAfter: decimalToString(updatedTo.balance),
+            transferType: TransferType.REFUND,
+            isPeerTransfer: false,
+            referenceId: input.referenceId,
+            transactionId,
+            note: input.note || '',
+          }
+        }
+      });
+    }
+
+    return {
+      sourceWallet: updatedFrom,
+      destinationWallet: updatedTo,
+      promoWallet: updatedPromo,
+      transactionId,
+      replayed: false,
+    };
+  }
+
   // Tìm kiếm trên số cái (LedgerEntry) theo referenceId 
   async lookupByReferenceId(referenceId: string) {
     const entry = await prisma.ledgerEntry.findFirst({

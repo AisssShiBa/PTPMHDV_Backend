@@ -1,23 +1,56 @@
 import type { NextFunction, Request, Response } from 'express'
 import { z } from 'zod'
-import { prisma } from '../config/prisma'
 import { HttpError } from '../utils/errors'
+import type { PaymentClient } from '../types/utility'
+import { searchTravelSchedules } from '../services/travelScheduleService'
+import type { TravelKind } from '../services/travelCatalogService'
+import {
+  createTravelBooking,
+  getOccupiedSeats,
+  getTravelBookingById,
+  listTravelBookings,
+} from '../services/travelBookingService'
+import { normalisePhone, PHONE_PATTERN } from '../utils/money'
 
-const createTravelBookingSchema = z.object({
-  paymentId: z.string().trim().min(1).max(120),
-  bookingCode: z.string().trim().min(3).max(40),
-  kind: z.enum(['BUS', 'FLIGHT']),
-  operator: z.string().trim().min(1).max(120),
+const travelKindSchema = z.enum(['BUS', 'TRAIN', 'MOVIE'])
+
+const listRoutesQuerySchema = z.object({
+  kind: travelKindSchema.optional(),
+  from: z.string().trim().max(120).optional(),
+  to: z.string().trim().max(120).optional(),
+  departDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+})
+
+const listSeatsQuerySchema = z.object({
+  kind: travelKindSchema,
   routeCode: z.string().trim().min(1).max(64),
-  from: z.string().trim().min(1).max(120),
-  to: z.string().trim().min(1).max(120),
-  departDate: z.string().trim().min(4).max(32),
-  departTime: z.string().trim().min(1).max(32),
-  arriveTime: z.string().trim().min(1).max(32),
-  passengerName: z.string().trim().min(1).max(120),
-  passengerPhone: z.string().trim().min(8).max(20),
-  seatOrClass: z.string().trim().min(1).max(120),
-  amount: z.string().trim().regex(/^\d+$/),
+  departDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
+})
+
+const createBookingSchema = z.object({
+  kind: travelKindSchema,
+  routeCode: z.string().trim().min(1).max(64),
+  departDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
+  passengerName: z.string().trim().min(2).max(120),
+  passengerPhone: z
+    .string()
+    .trim()
+    .regex(PHONE_PATTERN)
+    .transform(normalisePhone),
+  selectedSeats: z
+    .array(z.string().trim().regex(/^[A-L]\d{2}$/))
+    .min(1)
+    .max(4)
+    .optional(),
+  seatOrClass: z.string().trim().max(120).optional(),
+  seatCount: z.number().int().min(1).max(4).default(1),
+  voucherCode: z
+    .string()
+    .trim()
+    .min(1)
+    .max(50)
+    .transform((v) => v.toUpperCase())
+    .optional(),
 })
 
 function userIdFrom(req: Request): string {
@@ -28,41 +61,55 @@ function userIdFrom(req: Request): string {
   return userId
 }
 
-function serializeBooking(row: {
-  id: string
-  paymentId: string
-  bookingCode: string
-  kind: string
-  operator: string
-  routeCode: string
-  fromLocation: string
-  toLocation: string
-  departDate: string
-  departTime: string
-  arriveTime: string
-  passengerName: string
-  passengerPhone: string
-  seatOrClass: string
-  amount: { toString(): string }
-  bookedAt: Date
-}) {
-  return {
-    id: row.id,
-    paymentId: row.paymentId,
-    bookingCode: row.bookingCode,
-    kind: row.kind,
-    operator: row.operator,
-    routeCode: row.routeCode,
-    from: row.fromLocation,
-    to: row.toLocation,
-    departDate: row.departDate,
-    departTime: row.departTime,
-    arriveTime: row.arriveTime,
-    passengerName: row.passengerName,
-    passengerPhone: row.passengerPhone,
-    seatOrClass: row.seatOrClass,
-    amount: row.amount.toString().replace(/\.00$/, ''),
-    bookedAt: row.bookedAt.toISOString(),
+function gatewayTokenFrom(req: Request): string {
+  const token = req.header('x-gateway-token')?.trim()
+  if (!token) {
+    throw new HttpError(401, 'UNAUTHORIZED', 'Thiếu token xác thực từ Gateway.')
+  }
+  return token
+}
+
+function idempotencyKeyFrom(req: Request): string {
+  const key = req.header('Idempotency-Key')?.trim() || req.header('idempotency-key')?.trim()
+  if (!key || key.length > 128) {
+    throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Thiếu header Idempotency-Key hợp lệ.')
+  }
+  return key
+}
+
+export const listTravelRoutesHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    userIdFrom(req)
+    const parsed = listRoutesQuerySchema.safeParse(req.query)
+    if (!parsed.success) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Tham số tìm kiếm chuyến đi không hợp lệ.')
+    }
+    const routes = await searchTravelSchedules(parsed.data)
+    return res.status(200).json({ success: true, data: routes })
+  } catch (err) {
+    return next(err)
+  }
+}
+
+export const listTravelSeatsHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    userIdFrom(req)
+    const parsed = listSeatsQuerySchema.safeParse(req.query)
+    if (!parsed.success) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Tham số kiểm tra sơ đồ ghế không hợp lệ.')
+    }
+    const occupiedSeats = await getOccupiedSeats(parsed.data)
+    return res.status(200).json({ success: true, data: { occupiedSeats } })
+  } catch (err) {
+    return next(err)
   }
 }
 
@@ -73,70 +120,68 @@ export const listTravelBookingsHandler = async (
 ) => {
   try {
     const userId = userIdFrom(req)
-    const rows = await prisma.travelBooking.findMany({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
+    const kindParsed = req.query.kind ? travelKindSchema.safeParse(req.query.kind) : null
+    if (kindParsed && !kindParsed.success) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Loại vé lọc không hợp lệ.')
+    }
+    const status = typeof req.query.status === 'string' ? req.query.status.trim() : undefined
+    const items = await listTravelBookings(userId, {
+      kind: kindParsed?.data as TravelKind | undefined,
+      status,
     })
-    return res.status(200).json({
-      success: true,
-      data: rows.map(serializeBooking),
-    })
+    return res.status(200).json({ success: true, data: items })
   } catch (err) {
     return next(err)
   }
 }
 
-export const createTravelBookingHandler = async (
+export const getTravelBookingHandler = async (
   req: Request,
   res: Response,
   next: NextFunction
 ) => {
   try {
     const userId = userIdFrom(req)
-    const parsed = createTravelBookingSchema.safeParse(req.body)
-    if (!parsed.success) {
-      throw new HttpError(400, 'VALIDATION_ERROR', 'Thông tin vé đặt chưa hợp lệ.')
+    const bookingId = String(req.params.id ?? '').trim()
+    if (!bookingId) {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'Thiếu mã đơn đặt vé.')
     }
-    const input = parsed.data
-    const existing = await prisma.travelBooking.findUnique({
-      where: { paymentId: input.paymentId },
-    })
-    if (existing) {
-      if (existing.userId !== userId) {
-        throw new HttpError(403, 'FORBIDDEN', 'Không có quyền truy cập vé này.')
-      }
-      return res.status(200).json({
-        success: true,
-        data: serializeBooking(existing),
-      })
-    }
-
-    const created = await prisma.travelBooking.create({
-      data: {
-        userId,
-        paymentId: input.paymentId,
-        bookingCode: input.bookingCode,
-        kind: input.kind,
-        operator: input.operator,
-        routeCode: input.routeCode,
-        fromLocation: input.from,
-        toLocation: input.to,
-        departDate: input.departDate,
-        departTime: input.departTime,
-        arriveTime: input.arriveTime,
-        passengerName: input.passengerName,
-        passengerPhone: input.passengerPhone,
-        seatOrClass: input.seatOrClass,
-        amount: input.amount,
-      },
-    })
-    return res.status(201).json({
-      success: true,
-      data: serializeBooking(created),
-    })
+    const booking = await getTravelBookingById(userId, bookingId)
+    return res.status(200).json({ success: true, data: booking })
   } catch (err) {
     return next(err)
   }
 }
 
+export const createTravelBookingHandler =
+  (paymentClient: PaymentClient) =>
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = userIdFrom(req)
+      const gatewayToken = gatewayTokenFrom(req)
+      const idempotencyKey = idempotencyKeyFrom(req)
+
+      const parsed = createBookingSchema.safeParse(req.body)
+      if (!parsed.success) {
+        throw new HttpError(400, 'VALIDATION_ERROR', 'Thông tin đặt vé chưa hợp lệ.')
+      }
+
+      const booking = await createTravelBooking(
+        {
+          ...parsed.data,
+          userId,
+          idempotencyKey,
+          gatewayToken,
+          requestId: req.header('x-request-id') ?? undefined,
+        },
+        paymentClient
+      )
+
+      return res.status(booking.replayed ? 200 : 201).json({
+        success: true,
+        data: booking,
+      })
+    } catch (err) {
+      return next(err)
+    }
+  }
