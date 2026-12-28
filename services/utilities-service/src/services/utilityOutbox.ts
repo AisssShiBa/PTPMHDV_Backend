@@ -17,9 +17,13 @@ export async function enqueueUtilityOutcome(tx: Prisma.TransactionClient, orderI
   const order = await tx.utilityOrder.findUniqueOrThrow({ where: { id: orderId } })
   if (order.status !== status) throw new Error('Utility event does not match order state')
   if (!order.amount.isInteger() || order.amount.isNegative()) throw new Error('Invalid utility event amount')
+  const paidAmount =
+    order.discountAmount.gt(0) && order.amount.gte(order.discountAmount)
+      ? order.amount.sub(order.discountAmount)
+      : order.amount
   const metadata = { id: randomUUID(), createdAt: new Date() }
   const event = createEventFromOutbox(metadata, eventType, {
-    orderId, userId: order.userId, amount: order.amount.toFixed(0), utilityType: order.type,
+    orderId, userId: order.userId, amount: paidAmount.toFixed(0), utilityType: order.type,
     paymentId: order.paymentId,
     ...(order.failureReason ? { reason: order.failureReason } : {})
   })

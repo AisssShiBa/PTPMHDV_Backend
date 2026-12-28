@@ -19,23 +19,36 @@ export const toOrderView = (
   order: UtilityOrder,
   replayed?: boolean,
   extra?: { finalAmount?: string; voucherCode?: string | null }
-): OrderView => ({
-  orderId: order.id,
-  type: order.type,
-  status: order.status,
-  amount: amountToIntegerString(order.amount),
-  discountAmount: amountToIntegerString(order.discountAmount),
-  target: order.target,
-  providerCode: order.providerCode,
-  providerRef: order.providerRef,
-  paymentId: order.paymentId,
-  failureReason: order.failureReason,
-  createdAt: order.createdAt,
-  updatedAt: order.updatedAt,
-  ...(replayed === undefined ? {} : { replayed }),
-  ...(extra?.finalAmount === undefined ? {} : { finalAmount: extra.finalAmount }),
-  ...(extra?.voucherCode === undefined ? {} : { voucherCode: extra.voucherCode })
-})
+): OrderView => {
+  const amount = amountToIntegerString(order.amount)
+  const discountAmount = amountToIntegerString(order.discountAmount)
+  const amountBig = BigInt(amount)
+  const discountBig = BigInt(discountAmount)
+  const computedFinal =
+    extra?.finalAmount !== undefined
+      ? extra.finalAmount
+      : discountBig > 0n
+        ? (amountBig > discountBig ? amountBig - discountBig : 0n).toString()
+        : undefined
+
+  return {
+    orderId: order.id,
+    type: order.type,
+    status: order.status,
+    amount,
+    discountAmount,
+    target: order.target,
+    providerCode: order.providerCode,
+    providerRef: order.providerRef,
+    paymentId: order.paymentId,
+    failureReason: order.failureReason,
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+    ...(replayed === undefined ? {} : { replayed }),
+    ...(computedFinal === undefined ? {} : { finalAmount: computedFinal }),
+    ...(extra?.voucherCode === undefined ? {} : { voucherCode: extra.voucherCode })
+  }
+}
 
 const userIdFrom = (req: Request): string => {
   const userId = req.auth?.userId
