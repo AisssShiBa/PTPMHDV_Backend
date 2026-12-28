@@ -10,25 +10,24 @@ import { maskName } from '../../src/services/recipient-lookup'
 
 before(() => assert.ok(process.env.DATABASE_URL?.includes('/finvault_test?schema=user_test')))
 after(() => prisma.$disconnect())
-const create = (data = {}) => prisma.user.create({ data: {
-  authUserId: randomUUID(), email: randomUUID() + '@example.test', ...data
+const nextPhone = () => '09' + randomUUID().replace(/\D/g, '').slice(0, 8).padEnd(8, '0')
+const create = (data: Record<string, unknown> = {}) => prisma.user.create({ data: {
+  authUserId: randomUUID(), email: randomUUID() + '@example.test', phone: nextPhone(), ...data
 } })
 const headers = (id: string) => ({ 'x-gateway-token': createTestGatewayToken(id) })
 const lookup = (id: string, q: string) => request(app).get('/api/users/lookup').set(headers(id)).query({ q })
 
-test('H11 exact email/phone matches return only masked identity; wildcards and partial input do not match', async () => {
+test('H11 exact phone matches return only masked identity; emails, wildcards and partial input do not match', async () => {
   const caller = await create()
-  const recipient = await create({ fullName: 'Nguyễn Văn Bình', phone: '091' + randomUUID() })
-  for (const q of [recipient.email.toUpperCase(), recipient.phone!]) {
-    const result = await lookup(caller.authUserId, q).expect(200)
-    assert.deepEqual(result.body.data, {
-      authUserId: recipient.authUserId,
-      fullName: 'NGUYEN VAN BINH',
-      maskedName: 'Nguyễn V. B.'
-    })
-    assert.equal(result.headers['cache-control'], 'no-store')
-  }
-  for (const q of [recipient.email.slice(0, 8), '%@example.test', '_@example.test', recipient.phone!.slice(0, 5)])
+  const recipient = await create({ fullName: 'Nguyễn Văn Bình', phone: nextPhone() })
+  const result = await lookup(caller.authUserId, recipient.phone!).expect(200)
+  assert.deepEqual(result.body.data, {
+    authUserId: recipient.authUserId,
+    fullName: 'NGUYEN VAN BINH',
+    maskedName: 'Nguyễn V. B.'
+  })
+  assert.equal(result.headers['cache-control'], 'no-store')
+  for (const q of [recipient.email, recipient.email.toUpperCase(), '%@example.test', '_@example.test', recipient.phone!.slice(0, 5)])
     await lookup(caller.authUserId, q).expect(404)
   assert.equal(maskName(null), '***')
   assert.equal(maskName('  Bình '), 'B***')
@@ -37,10 +36,10 @@ test('H11 exact email/phone matches return only masked identity; wildcards and p
 test('S13 missing, self, deleted and ambiguous recipients share the same 404 error', async () => {
   const caller = await create()
   const deleted = await create({ deletedAt: new Date() })
-  const phone = 'duplicate-' + randomUUID()
+  const phone = nextPhone()
   await create({ phone }); await create({ phone })
   const results = []
-  for (const q of ['missing-' + randomUUID(), caller.email, deleted.email, phone])
+  for (const q of ['0999' + randomUUID().replace(/\D/g, '').slice(0, 6), caller.phone!, deleted.phone!, phone])
     results.push((await lookup(caller.authUserId, q).expect(404)).body.error)
   assert.ok(results.every(value => JSON.stringify(value) === JSON.stringify(results[0])))
   assert.deepEqual(results[0], { code: 'RECIPIENT_NOT_FOUND', message: 'Recipient not found' })
@@ -48,28 +47,28 @@ test('S13 missing, self, deleted and ambiguous recipients share the same 404 err
 
 test('S13 the eleventh attempt is 429, failures count, identities cannot be spoofed, and another caller has its own budget', async () => {
   const caller = await create(), other = await create()
-  for (let i = 0; i < 10; i++) await lookup(caller.authUserId, 'missing').expect(404)
+  for (let i = 0; i < 10; i++) await lookup(caller.authUserId, '0900000000').expect(404)
   await prisma.$disconnect() // Restarting the connection does not reset the database budget.
-  const limited = await lookup(caller.authUserId, other.email)
+  const limited = await lookup(caller.authUserId, other.phone!)
     .set('x-user-id', other.authUserId).set('x-forwarded-for', '192.0.2.1').expect(429)
   assert.equal(limited.body.error.code, 'RATE_LIMIT_EXCEEDED')
   assert.equal(limited.headers['retry-after'], '60')
-  await lookup(other.authUserId, caller.email).expect(200)
+  await lookup(other.authUserId, caller.phone!).expect(200)
   await prisma.$executeRaw`UPDATE recipient_lookup_limits SET attempts = ARRAY[statement_timestamp() - INTERVAL '61 seconds']
     WHERE auth_user_id = ${caller.authUserId}`
-  await lookup(caller.authUserId, other.email).expect(200)
+  await lookup(caller.authUserId, other.phone!).expect(200)
 })
 
 test('S13 concurrent requests share exactly ten rolling-minute slots; recent slots survive expiry of older attempts', async () => {
   const caller = await create(), recipient = await create()
-  const results = await Promise.all(Array.from({ length: 20 }, () => lookup(caller.authUserId, recipient.email)))
+  const results = await Promise.all(Array.from({ length: 20 }, () => lookup(caller.authUserId, recipient.phone!)))
   assert.equal(results.filter(r => r.status === 200).length, 10)
   assert.equal(results.filter(r => r.status === 429).length, 10)
   await prisma.$executeRaw`UPDATE recipient_lookup_limits SET attempts =
     ARRAY[statement_timestamp() - INTERVAL '61 seconds'] || array_fill(statement_timestamp(), ARRAY[9])
     WHERE auth_user_id = ${caller.authUserId}`
-  await lookup(caller.authUserId, recipient.email).expect(200)
-  await lookup(caller.authUserId, recipient.email).expect(429)
+  await lookup(caller.authUserId, recipient.phone!).expect(200)
+  await lookup(caller.authUserId, recipient.phone!).expect(429)
 })
 
 test('lookup requires signed USER identity and counts malformed queries without echoing them', async () => {

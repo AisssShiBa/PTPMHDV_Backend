@@ -28,11 +28,8 @@ export function maskName(name: string | null) {
 export async function lookupRecipient(query: string, callerAuthUserId: string) {
   // Count ambiguous matches before visibility filtering; never expose a list.
   type Recipient = { authUserId: string; fullName: string | null; deletedAt: Date | null }
-  const matches = query.includes('@')
-    ? await prisma.$queryRaw<Recipient[]>`SELECT auth_user_id AS "authUserId", full_name AS "fullName", deleted_at AS "deletedAt"
-        FROM users WHERE LOWER(email) = LOWER(${query}) LIMIT 2`
-    : await prisma.$queryRaw<Recipient[]>`SELECT auth_user_id AS "authUserId", full_name AS "fullName", deleted_at AS "deletedAt"
-        FROM users WHERE phone = ${query} LIMIT 2`
+  const matches = await prisma.$queryRaw<Recipient[]>`SELECT auth_user_id AS "authUserId", full_name AS "fullName", deleted_at AS "deletedAt"
+      FROM users WHERE phone = ${query} LIMIT 2`
   const recipient = matches[0]
   if (matches.length !== 1 || recipient.deletedAt || recipient.authUserId === callerAuthUserId)
     throw new HttpError(404, 'RECIPIENT_NOT_FOUND', 'Recipient not found')
