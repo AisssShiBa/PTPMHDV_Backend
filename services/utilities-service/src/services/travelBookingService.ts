@@ -314,13 +314,22 @@ export async function createTravelBooking(
     return serializeTravelBooking(updated, replayed)
   } catch (error) {
     if (error instanceof PaymentClientError && error.definite) {
+      const code = error.upstreamCode ?? 'PAYMENT_REJECTED'
       await prisma.travelBooking.update({
         where: { id: booking.id },
         data: {
           status: 'FAILED',
-          failureReason: error.upstreamCode ?? 'PAYMENT_REJECTED',
+          failureReason: code,
         },
       })
+      throw new HttpError(
+        error.status ?? 400,
+        code,
+        error.upstreamMessage || 'Thanh toán bị từ chối.'
+      )
+    }
+    if (error instanceof PaymentClientError) {
+      throw new HttpError(502, 'UPSTREAM_UNAVAILABLE', 'Không kết nối được payment-service.')
     }
     throw error
   }
