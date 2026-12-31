@@ -395,12 +395,14 @@ export class PaymentService {
     }
 
     // 4b. K06/K16: Với giao dịch MERCHANT còn PENDING, kiểm tra lại merchant còn active NGOÀI transaction và TRƯỚC khi tiêu thụ jti.
+    let merchantOwnerId: string | undefined;
     if (payment.destinationOwnerType === 'MERCHANT' && payment.status === PaymentStatus.PENDING) {
       if (!payment.destinationUserId) {
         throw new DomainException(409, 'MERCHANT_NOT_ACTIVE', 'Thiếu thông tin cửa hàng trên giao dịch.');
       }
       // Lỗi mạng/5xx sẽ ném 503 MERCHANT_UNAVAILABLE ngay tại đây: không tiêu thụ token, không FAILED, không release hold.
       const activeCheck = await this.merchantClient.checkMerchantActive(payment.destinationUserId);
+      merchantOwnerId = activeCheck.ownerId;
       if (!activeCheck.active) {
         if (payment.holdId) {
           await this.walletClient.releaseHold(payment.userId, payment.holdId);
@@ -550,13 +552,20 @@ export class PaymentService {
         }
 
         // Tạo sự kiện và đẩy lên Event
+        const outboxPayload = JSON.parse(JSON.stringify(updated));
+        if (merchantOwnerId) {
+          outboxPayload.receiverAuthUserId = merchantOwnerId;
+        }
+        if (payment.destinationOwnerType === 'MERCHANT' && payment.merchantBusinessName && !outboxPayload.note) {
+          outboxPayload.note = `Thanh toán tại ${payment.merchantBusinessName}`;
+        }
         await tx.outboxEvent.create({
           data: {
             id: randomUUID(),
             aggregateId: id,
             eventType: 'PAYMENT_SUCCESS',
             topic: payment.callbackTopic,
-            payload: JSON.parse(JSON.stringify(updated)),
+            payload: outboxPayload,
             status: OutboxEventStatus.PENDING,
           }
         });
@@ -816,14 +825,31 @@ export class PaymentService {
           });
         }
 
+        let internalMerchantOwnerId: string | undefined;
+        if (payment.destinationOwnerType === 'MERCHANT' && payment.destinationUserId) {
+          try {
+            const activeInfo = await this.merchantClient.checkMerchantActive(payment.destinationUserId);
+            internalMerchantOwnerId = activeInfo.ownerId;
+          } catch {
+            // Non-fatal: still complete payment capture even if merchant lookup hiccups
+          }
+        }
+
         // tạo sự kiện đơn hàng thành công
+        const internalOutboxPayload = JSON.parse(JSON.stringify(updated));
+        if (internalMerchantOwnerId) {
+          internalOutboxPayload.receiverAuthUserId = internalMerchantOwnerId;
+        }
+        if (payment.destinationOwnerType === 'MERCHANT' && payment.merchantBusinessName && !internalOutboxPayload.note) {
+          internalOutboxPayload.note = `Thanh toán tại ${payment.merchantBusinessName}`;
+        }
         await tx.outboxEvent.create({
           data: {
             id: randomUUID(),
             aggregateId: id,
             eventType: 'PAYMENT_SUCCESS',
             topic: payment.callbackTopic,
-            payload: JSON.parse(JSON.stringify(updated)),
+            payload: internalOutboxPayload,
             status: OutboxEventStatus.PENDING,
           }
         });

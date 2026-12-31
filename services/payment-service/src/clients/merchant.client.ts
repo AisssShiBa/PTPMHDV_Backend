@@ -14,6 +14,8 @@ export interface ResolvedMerchantQrDto {
 export interface MerchantActiveStatusDto {
   active: boolean;
   status: string;
+  ownerId?: string;
+  businessName?: string;
 }
 
 export class MerchantClient {
@@ -177,6 +179,8 @@ export class MerchantClient {
     return {
       active: Boolean(data?.active),
       status: String(data?.status || 'UNKNOWN'),
+      ownerId: typeof data?.ownerId === 'string' && data.ownerId.trim() ? data.ownerId.trim() : undefined,
+      businessName: typeof data?.businessName === 'string' && data.businessName.trim() ? data.businessName.trim() : undefined,
     };
   }
 }

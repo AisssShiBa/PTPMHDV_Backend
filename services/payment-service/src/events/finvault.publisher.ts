@@ -77,9 +77,12 @@ export function buildPaymentFinvaultEvent(row: PaymentOutbox): FinvaultEvent | u
   //4. Chuyển đổi các sự kiện legacy.
   switch (row.eventType) {
     case 'PAYMENT_SUCCESS': {
-      const receiverId = typeof payload.destinationUserId === 'string' && payload.destinationUserId.length > 0
-        ? payload.destinationUserId
-        : senderId
+      const receiverId =
+        typeof payload.receiverAuthUserId === 'string' && payload.receiverAuthUserId.length > 0
+          ? payload.receiverAuthUserId
+          : typeof payload.destinationUserId === 'string' && payload.destinationUserId.length > 0
+            ? payload.destinationUserId
+            : senderId
       const data: Record<string, string> = {
         paymentId,
         senderId,
