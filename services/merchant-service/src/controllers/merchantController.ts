@@ -118,6 +118,7 @@ export async function withdrawMerchantFunds(req: RequestWithContext, res: Respon
     businessName: merchant.businessName,
     bankAccount: merchant.bankAccount,
     overrideBankName: req.body.bankName,
+    overrideBankBin: req.body.bankBin,
     overrideBankAccount: req.body.bankAccount,
     amount: req.body.amount,
     destinationType: req.body.destinationType,

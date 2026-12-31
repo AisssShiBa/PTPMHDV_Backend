@@ -32,6 +32,46 @@ export interface SettlementSummary {
 
 const MIN_INSTANT_WITHDRAW_VND = 10_000n
 
+const VIETNAM_BANK_BINS: Record<string, string> = {
+  namabank: '970428',
+  vietcombank: '970436',
+  vcb: '970436',
+  mbbank: '970422',
+  mb: '970422',
+  techcombank: '970407',
+  tcb: '970407',
+  bidv: '970418',
+  vietinbank: '970415',
+  acb: '970416',
+  vpbank: '970432',
+  tpbank: '970423',
+  agribank: '970405',
+  sacombank: '970403',
+  vib: '970441',
+  hdbank: '970437',
+  ocb: '970448',
+  msb: '970426',
+  shb: '970443',
+  eximbank: '970431',
+  lpbank: '970449',
+  lienvietpostbank: '970449',
+  seabank: '970406'
+}
+
+function resolveBankBin(bankName?: string, bankBin?: string): string | null {
+  const direct = (bankBin || '').trim()
+  if (/^\d{6}$/.test(direct)) return direct
+  const rawName = (bankName || '').trim()
+  if (/^\d{6}$/.test(rawName)) return rawName
+  if (!rawName) return null
+  const normalized = rawName.toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (VIETNAM_BANK_BINS[normalized]) return VIETNAM_BANK_BINS[normalized]
+  for (const [key, bin] of Object.entries(VIETNAM_BANK_BINS)) {
+    if (normalized.includes(key)) return bin
+  }
+  return null
+}
+
 function parseWholeVnd(raw: string): bigint {
   const cleaned = raw.trim().replace(/\.0+$/, '')
   if (!/^\d+$/.test(cleaned)) {
@@ -207,6 +247,104 @@ async function debitMerchantToBankSettlement(params: {
   return { transactionId: body.data?.transactionId ?? null }
 }
 
+async function refundMerchantBankSettlement(params: {
+  merchantId: string
+  amount: string
+  referenceId: string
+  note: string
+  requestId?: string
+}): Promise<void> {
+  const url = `${env.walletServiceUrl.replace(/\/+$/, '')}/api/wallets/${encodeURIComponent(params.merchantId)}/credit?ownerType=MERCHANT`
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-key': env.internalKey,
+        ...(params.requestId ? { 'x-request-id': params.requestId } : {})
+      },
+      body: JSON.stringify({
+        amount: params.amount,
+        referenceId: params.referenceId,
+        transferType: 'REFUND',
+        systemCode: 'SETTLEMENT',
+        note: params.note
+      }),
+      signal: AbortSignal.timeout(8000)
+    })
+    if (!response.ok) {
+      console.error(`[merchant-settlement] Refund merchant wallet failed (${response.status}) for ${params.referenceId}`)
+    }
+  } catch (err) {
+    console.error(`[merchant-settlement] Refund merchant wallet error for ${params.referenceId}:`, err)
+  }
+}
+
+interface InternalPayoutResult {
+  provider: 'payos' | 'mock'
+  outcome: 'SUCCESS' | 'FAILED' | 'PENDING'
+  bankTransactionId?: string | null
+  failureCode?: string | null
+}
+
+async function executeInternalBankPayout(params: {
+  referenceId: string
+  amount: string
+  bankBin: string
+  accountNumber: string
+  requestId?: string
+}): Promise<InternalPayoutResult> {
+  const url = `${env.paymentServiceUrl.replace(/\/+$/, '')}/internal/payouts`
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-internal-key': env.internalKey,
+        ...(params.requestId ? { 'x-request-id': params.requestId } : {})
+      },
+      body: JSON.stringify({
+        referenceId: params.referenceId,
+        amount: params.amount,
+        bankBin: params.bankBin,
+        accountNumber: params.accountNumber
+      }),
+      signal: AbortSignal.timeout(20000)
+    })
+  } catch {
+    throw new HttpError(
+      503,
+      'PAYOUT_STATUS_UNKNOWN',
+      'Không nhận được phản hồi từ cổng chi trả ngân hàng. Vui lòng kiểm tra lại lịch sử đối soát trước khi thử lại.'
+    )
+  }
+
+  const body = (await response.json().catch(() => null)) as {
+    success?: boolean
+    data?: InternalPayoutResult
+    error?: { code?: string; message?: string }
+  } | null
+
+  if (!response.ok || body?.success !== true || !body.data) {
+    if (response.status >= 400 && response.status < 500) {
+      return {
+        provider: 'payos',
+        outcome: 'FAILED',
+        bankTransactionId: null,
+        failureCode: body?.error?.code || `HTTP_${response.status}`
+      }
+    }
+    throw new HttpError(
+      503,
+      body?.error?.code || 'PAYOUT_STATUS_UNKNOWN',
+      body?.error?.message || 'Cổng chi trả ngân hàng đang bận hoặc chưa xác nhận được trạng thái.'
+    )
+  }
+
+  return body.data
+}
+
 export async function getSettlementSummary(merchantId: string): Promise<SettlementSummary> {
   const merchant = await prisma.merchant.findFirst({
     where: { id: merchantId, deletedAt: null }
@@ -250,6 +388,7 @@ export async function withdrawMerchantInstant(params: {
   businessName: string
   bankAccount: string | null
   overrideBankName?: string
+  overrideBankBin?: string
   overrideBankAccount?: string
   amount: string
   destinationType: SettlementDestinationType
@@ -264,12 +403,22 @@ export async function withdrawMerchantInstant(params: {
 
   const effectiveBankAccount = (params.overrideBankAccount || params.bankAccount || '').trim()
   const effectiveBankName = (params.overrideBankName || '').trim()
+  const resolvedBankBin = params.destinationType === 'BANK_ACCOUNT'
+    ? resolveBankBin(effectiveBankName, params.overrideBankBin)
+    : null
 
   if (params.destinationType === 'BANK_ACCOUNT' && !effectiveBankAccount) {
     throw new HttpError(
       400,
       'BANK_ACCOUNT_REQUIRED',
       'Vui lòng chọn ngân hàng và nhập số tài khoản nhận tiền.'
+    )
+  }
+  if (params.destinationType === 'BANK_ACCOUNT' && !resolvedBankBin) {
+    throw new HttpError(
+      400,
+      'UNSUPPORTED_BANK',
+      `Không xác định được mã BIN cho ngân hàng "${effectiveBankName || 'chưa chọn'}". Vui lòng chọn ngân hàng hợp lệ.`
     )
   }
 
@@ -318,6 +467,51 @@ export async function withdrawMerchantInstant(params: {
       requestId: params.requestId
     })
     walletTransactionId = res.transactionId
+
+    const payout = await executeInternalBankPayout({
+      referenceId,
+      amount: amountStr,
+      bankBin: resolvedBankBin!,
+      accountNumber: effectiveBankAccount,
+      requestId: params.requestId
+    })
+
+    if (payout.outcome === 'FAILED') {
+      await refundMerchantBankSettlement({
+        merchantId: params.merchantId,
+        amount: amountStr,
+        referenceId: `msettle-refund-${settlementId}`,
+        note: `Hoàn tiền rút ngân hàng thất bại (${payout.failureCode || 'PAYOUT_FAILED'})`,
+        requestId: params.requestId
+      })
+      await prisma.merchantSettlement.create({
+        data: {
+          id: settlementId,
+          merchantId: params.merchantId,
+          ownerId: params.ownerId,
+          mode,
+          grossAmount: amountStr,
+          feeAmount: '0',
+          netAmount: amountStr,
+          destination,
+          status: 'FAILED',
+          walletTransactionId,
+          referenceId,
+          note: `${note} — Chi trả thất bại (${payout.failureCode || 'PAYOUT_FAILED'}), đã hoàn tiền về ví Merchant`
+        }
+      })
+      throw new HttpError(
+        502,
+        'PAYOUT_FAILED',
+        `Chuyển khoản qua PayOS thất bại (${payout.failureCode || 'PAYOUT_FAILED'}). Tiền đã được hoàn lại vào ví Merchant.`
+      )
+    }
+
+    if (payout.bankTransactionId) {
+      note = `${note} · Mã PayOS: ${payout.bankTransactionId}`
+    } else if (payout.outcome === 'PENDING') {
+      note = `${note} · PayOS đang xử lý`
+    }
   }
 
   const eventId = randomUUID()

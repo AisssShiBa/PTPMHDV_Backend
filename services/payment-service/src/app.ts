@@ -10,6 +10,7 @@ import fundingVnpayRoutes from './funding/routes/vnpay.routes';
 import fundingPayosRoutes from './funding/routes/payos.routes';
 import fundingCashOutRoutes from './funding/routes/cashout.routes';
 import mockPayoutRoutes from './funding/routes/mock-payout.internal.routes';
+import internalPayoutRoutes from './funding/routes/payout.internal.routes';
 import { errorHandler } from './middlewares/errorHandler';
 import { requireInternalAuth } from './middlewares/internalAuth';
 import { attachRequestId } from './middlewares/requestId';
@@ -34,6 +35,8 @@ app.post('/internal/payments/:id/confirm', requireInternalAuth, attachRequestId,
 
 // Mock bank control surface lives under /internal, outside every gateway mount.
 app.use('/internal/mock-payout', mockPayoutRoutes);
+// Internal payout disbursement bridge for sibling services (e.g. merchant-service).
+app.use('/internal/payouts', internalPayoutRoutes);
 
 app.use('/api/payments', paymentRoutes);
 app.use('/api/vouchers', voucherRoutes);

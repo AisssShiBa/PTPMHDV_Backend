@@ -52,6 +52,7 @@ export const withdrawMerchantSchema = z.object({
     amount: z.string().trim().regex(/^[1-9]\d{0,11}$/, 'Số tiền rút phải là số nguyên dương VND'),
     destinationType: z.enum(['PERSONAL_WALLET', 'BANK_ACCOUNT']),
     bankName: z.string().trim().min(2).max(100).optional(),
+    bankBin: z.string().trim().regex(/^\d{6}$/, 'Mã BIN ngân hàng phải gồm đúng 6 chữ số').optional(),
     bankAccount: z.string().trim().min(6, 'Số tài khoản ngân hàng tối thiểu 6 ký tự').max(50).optional(),
     pin: z.string().trim().regex(/^\d{6}$/, 'Mã PIN giao dịch phải gồm đúng 6 chữ số')
   }).strict()
