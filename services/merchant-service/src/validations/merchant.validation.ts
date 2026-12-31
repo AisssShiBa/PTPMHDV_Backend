@@ -36,3 +36,21 @@ export const resolveOutletQrSchema = z.object({
 const apiKeyParams = z.object({ id: z.string().uuid(), keyId: z.string().uuid() })
 export const createApiKeySchema = z.object({ params: idParams })
 export const revokeApiKeySchema = z.object({ params: apiKeyParams })
+
+export const updateSettlementConfigSchema = z.object({
+  params: idParams,
+  body: z.object({
+    autoSettleEnabled: z.boolean().optional(),
+    autoSettleHour: z.number().int().min(0).max(23).optional(),
+    bankAccount: z.string().trim().min(6, 'Số tài khoản ngân hàng tối thiểu 6 ký tự').max(100).nullable().optional()
+  }).strict().refine((value) => Object.keys(value).length > 0, 'Cần ít nhất một trường để cập nhật')
+})
+
+export const withdrawMerchantSchema = z.object({
+  params: idParams,
+  body: z.object({
+    amount: z.string().trim().regex(/^[1-9]\d{0,11}$/, 'Số tiền rút phải là số nguyên dương VND'),
+    destinationType: z.enum(['PERSONAL_WALLET', 'BANK_ACCOUNT']),
+    pin: z.string().trim().regex(/^\d{6}$/, 'Mã PIN giao dịch phải gồm đúng 6 chữ số')
+  }).strict()
+})

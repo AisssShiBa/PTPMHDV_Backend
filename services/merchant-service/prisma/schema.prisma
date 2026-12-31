@@ -14,14 +14,18 @@ model Merchant {
   ownerId      String         @unique @map("owner_id")
   businessName String         @map("business_name")
   taxId        String?        @map("tax_id")
-  bankAccount  String?        @map("bank_account")
-  status       MerchantStatus @default(PENDING)
-  createdAt    DateTime       @default(now()) @map("created_at")
-  updatedAt    DateTime       @updatedAt @map("updated_at")
-  deletedAt    DateTime?      @map("deleted_at")
-  version      Int            @default(1)
-  outlets      Outlet[]
-  apiKeys      MerchantApiKey[]
+  bankAccount       String?        @map("bank_account")
+  autoSettleEnabled Boolean        @default(true) @map("auto_settle_enabled")
+  autoSettleHour    Int            @default(23) @map("auto_settle_hour")
+  mdrRateBps        Int            @default(0) @map("mdr_rate_bps")
+  status            MerchantStatus @default(PENDING)
+  createdAt         DateTime       @default(now()) @map("created_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+  deletedAt         DateTime?      @map("deleted_at")
+  version           Int            @default(1)
+  outlets           Outlet[]
+  apiKeys           MerchantApiKey[]
+  settlements       MerchantSettlement[]
 
   @@index([status])
   @@index([ownerId])
@@ -63,6 +67,38 @@ enum MerchantStatus {
   PENDING
   APPROVED
   REJECTED
+}
+
+enum SettlementMode {
+  INSTANT_WALLET
+  INSTANT_BANK
+  AUTO_T_PLUS_1
+}
+
+enum SettlementStatus {
+  COMPLETED
+  FAILED
+}
+
+model MerchantSettlement {
+  id                  String           @id @default(uuid())
+  merchantId          String           @map("merchant_id")
+  ownerId             String           @map("owner_id")
+  mode                SettlementMode
+  grossAmount         String           @map("gross_amount")
+  feeAmount           String           @default("0") @map("fee_amount")
+  netAmount           String           @map("net_amount")
+  destination         String
+  status              SettlementStatus @default(COMPLETED)
+  walletTransactionId String?          @map("wallet_transaction_id")
+  referenceId         String           @unique @map("reference_id")
+  note                String?
+  createdAt           DateTime         @default(now()) @map("created_at")
+  merchant            Merchant         @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+
+  @@index([merchantId, createdAt])
+  @@index([ownerId, createdAt])
+  @@map("merchant_settlements")
 }
 
 model MerchantOutboxEvent {

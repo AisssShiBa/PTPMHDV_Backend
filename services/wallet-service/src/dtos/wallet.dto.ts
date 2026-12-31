@@ -11,6 +11,7 @@ export interface CreditDto {
   referenceId: string;
   transferType?: TransferType;
   systemCode?: SystemWalletCode;
+  note?: string;
 }
 
 export interface DebitDto {
@@ -18,14 +19,18 @@ export interface DebitDto {
   referenceId: string;
   transferType?: TransferType;
   systemCode?: SystemWalletCode;
+  note?: string;
 }
 
 export interface TransferDto {
   fromUserId: string;
+  fromOwnerType?: OwnerType;
   toUserId: string;
+  toOwnerType?: OwnerType;
   amount: string;
   referenceId: string;
   transferType?: TransferType;
+  note?: string;
 }
 
 export interface CreateHoldDto {

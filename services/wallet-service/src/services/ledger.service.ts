@@ -73,9 +73,11 @@ export class LedgerService {
     - GHi sổ cái kép.
   */
   async transfer(dto: TransferDto) {
+    const fromOwnerType = dto.fromOwnerType ?? OwnerType.USER;
+    const toOwnerType = dto.toOwnerType ?? OwnerType.USER;
     // 1. Kiểm tra tính hợp lệ & Định dạng tiền.
-    // Chặn chuyển cho chính mình.
-    if (dto.fromUserId === dto.toUserId) {
+    // Chặn chuyển cho chính cùng 1 ví.
+    if (dto.fromUserId === dto.toUserId && fromOwnerType === toOwnerType) {
       throw new DomainException(HttpStatus.BAD_REQUEST, "SAME_WALLET_TRANSFER", "Wallets must differ");
     }
     const amount = money(dto.amount);
@@ -83,8 +85,8 @@ export class LedgerService {
     // 2. Mở Database Transaction & Khóa ví chống Deadlock.
     const result = await prisma.$transaction(async (tx) => {
       const ids = await this.getWalletIds(tx, [
-        { userId: dto.fromUserId, ownerType: OwnerType.USER },
-        { userId: dto.toUserId, ownerType: OwnerType.USER }
+        { userId: dto.fromUserId, ownerType: fromOwnerType },
+        { userId: dto.toUserId, ownerType: toOwnerType }
       ]);
       // Khó ví. 
       const wallets = await this.lockAndFetchWalletsTx(tx, ids);
@@ -108,6 +110,7 @@ export class LedgerService {
         amount,
         referenceId: dto.referenceId,
         transferType: TransferType.P2P_TRANSFER,
+        note: dto.note,
       });
     }, { maxWait: 15000, timeout: 25000 });
     // 6. Bắn sự kiện Outbox sau khi Commit thành công.
@@ -140,6 +143,7 @@ export class LedgerService {
         amount,
         referenceId: dto.referenceId,
         transferType,
+        note: dto.note,
       });
     });
     // Đẩy sự kiện sau khi commit.
@@ -172,6 +176,7 @@ export class LedgerService {
         amount,
         referenceId: dto.referenceId,
         transferType,
+        note: dto.note,
       });
     });
     // Đẩy sự kiện sau khi commit.

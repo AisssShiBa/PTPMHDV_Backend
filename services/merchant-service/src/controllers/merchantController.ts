@@ -6,6 +6,12 @@ import { HttpError } from '../utils/errors'
 import { findMerchantById, register, changeStatus, updateProfile } from '../services/merchant.service'
 import { createOutlet, listOutlets, getOutletQr, verifyScannedOutletQr, resolveOutletQr } from '../services/outlet.service'
 import { getMerchantWalletBalance } from '../services/merchant-wallet.service'
+import {
+  getSettlementSummary,
+  runTPlusOneSettlementForMerchant,
+  updateSettlementConfig,
+  withdrawMerchantInstant
+} from '../services/merchant-settlement.service'
 
 export async function registerMerchant(req: RequestWithContext, res: Response) {
   const callerAuthUserId = req.auth?.userId ?? req.internalUserId
@@ -94,6 +100,50 @@ export async function getMerchantWallet(req: RequestWithContext, res: Response) 
   const wallet = await getMerchantWalletBalance(merchant.id, req.requestId)
   res.setHeader('Cache-Control', 'no-store')
   return res.json({ success: true, message: 'Success', data: wallet })
+}
+export async function getMerchantSettlements(req: RequestWithContext, res: Response) {
+  const merchant = await findMerchantById(String(req.params.id))
+  requireOwner(req, merchant.ownerId)
+  if (merchant.status !== 'APPROVED') throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
+  const data = await getSettlementSummary(merchant.id)
+  res.setHeader('Cache-Control', 'no-store')
+  return res.json({ success: true, message: 'Success', data })
+}
+export async function updateMerchantSettlementConfig(req: RequestWithContext, res: Response) {
+  const merchant = await findMerchantById(String(req.params.id))
+  requireOwner(req, merchant.ownerId)
+  if (merchant.status !== 'APPROVED') throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
+  const data = await updateSettlementConfig(merchant.id, req.body)
+  return res.json({ success: true, message: 'Đã cập nhật cấu hình đối soát tự động (T+1)', data })
+}
+export async function withdrawMerchantFunds(req: RequestWithContext, res: Response) {
+  const merchant = await findMerchantById(String(req.params.id))
+  requireOwner(req, merchant.ownerId)
+  if (merchant.status !== 'APPROVED') throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
+  const gatewayToken = typeof req.headers['x-gateway-token'] === 'string' ? req.headers['x-gateway-token'] : undefined
+  const data = await withdrawMerchantInstant({
+    merchantId: merchant.id,
+    ownerId: merchant.ownerId,
+    businessName: merchant.businessName,
+    bankAccount: merchant.bankAccount,
+    amount: req.body.amount,
+    destinationType: req.body.destinationType,
+    pin: req.body.pin,
+    gatewayToken,
+    requestId: req.requestId
+  })
+  return res.status(201).json({ success: true, message: 'Rút tiền từ ví Merchant thành công', data })
+}
+export async function runMerchantTPlusOne(req: RequestWithContext, res: Response) {
+  const merchant = await findMerchantById(String(req.params.id))
+  requireOwner(req, merchant.ownerId)
+  if (merchant.status !== 'APPROVED') throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
+  const data = await runTPlusOneSettlementForMerchant({
+    merchantId: merchant.id,
+    requestId: req.requestId,
+    silentIfEmpty: false
+  })
+  return res.status(201).json({ success: true, message: 'Đã hoàn tất đối soát T+1 về tài khoản ngân hàng', data })
 }
 export async function getMerchants(req: RequestWithContext, res: Response) {
   requireAdmin(req)

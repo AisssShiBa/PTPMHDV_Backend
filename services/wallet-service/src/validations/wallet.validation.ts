@@ -102,8 +102,11 @@ export const extendSchema = ownerIdParamSchema.merge(ownerTypeQuerySchema).merge
 export const transferSchema = ownerIdParamSchema.merge(z.object({
   body: z.object({
     toUserId: z.string(),
+    fromOwnerType: z.enum(['USER', 'MERCHANT', 'SYSTEM']).optional(),
+    toOwnerType: z.enum(['USER', 'MERCHANT', 'SYSTEM']).optional(),
     amount: amountSchema,
     referenceId: z.string(),
+    note: z.string().max(500).optional(),
   }),
 }));
 
@@ -115,6 +118,7 @@ export const creditDebitSchema = ownerIdParamSchema.merge(ownerTypeQuerySchema).
       message: "transferType không hợp lệ"
     }).optional(),
     systemCode: z.enum(['MAIN', 'FEE', 'CLEARING_TOPUP', 'SETTLEMENT', 'PROMO']).optional(),
+    note: z.string().max(500).optional(),
   }),
 }));
 
