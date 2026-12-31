@@ -249,6 +249,8 @@ export async function withdrawMerchantInstant(params: {
   ownerId: string
   businessName: string
   bankAccount: string | null
+  overrideBankName?: string
+  overrideBankAccount?: string
   amount: string
   destinationType: SettlementDestinationType
   pin: string
@@ -260,11 +262,14 @@ export async function withdrawMerchantInstant(params: {
     throw new HttpError(400, 'INVALID_AMOUNT', 'Số tiền rút tối thiểu là 10.000 ₫')
   }
 
-  if (params.destinationType === 'BANK_ACCOUNT' && !params.bankAccount?.trim()) {
+  const effectiveBankAccount = (params.overrideBankAccount || params.bankAccount || '').trim()
+  const effectiveBankName = (params.overrideBankName || '').trim()
+
+  if (params.destinationType === 'BANK_ACCOUNT' && !effectiveBankAccount) {
     throw new HttpError(
       400,
       'BANK_ACCOUNT_REQUIRED',
-      'Vui lòng cập nhật số tài khoản ngân hàng liên kết trước khi rút về ngân hàng.'
+      'Vui lòng chọn ngân hàng và nhập số tài khoản nhận tiền.'
     )
   }
 
@@ -301,7 +306,9 @@ export async function withdrawMerchantInstant(params: {
     walletTransactionId = res.transactionId
   } else {
     mode = 'INSTANT_BANK'
-    destination = `STK ${params.bankAccount!.trim()} (Napas 24/7)`
+    destination = effectiveBankName
+      ? `${effectiveBankName} · STK ${effectiveBankAccount}`
+      : `STK ${effectiveBankAccount} (Napas 24/7)`
     note = `Rút nhanh từ ví Merchant (${params.businessName}) về ${destination}`
     const res = await debitMerchantToBankSettlement({
       merchantId: params.merchantId,
