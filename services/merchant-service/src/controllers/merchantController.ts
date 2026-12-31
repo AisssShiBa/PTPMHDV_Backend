@@ -8,8 +8,6 @@ import { createOutlet, listOutlets, getOutletQr, verifyScannedOutletQr, resolveO
 import { getMerchantWalletBalance } from '../services/merchant-wallet.service'
 import {
   getSettlementSummary,
-  runTPlusOneSettlementForMerchant,
-  updateSettlementConfig,
   withdrawMerchantInstant
 } from '../services/merchant-settlement.service'
 
@@ -109,13 +107,6 @@ export async function getMerchantSettlements(req: RequestWithContext, res: Respo
   res.setHeader('Cache-Control', 'no-store')
   return res.json({ success: true, message: 'Success', data })
 }
-export async function updateMerchantSettlementConfig(req: RequestWithContext, res: Response) {
-  const merchant = await findMerchantById(String(req.params.id))
-  requireOwner(req, merchant.ownerId)
-  if (merchant.status !== 'APPROVED') throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
-  const data = await updateSettlementConfig(merchant.id, req.body)
-  return res.json({ success: true, message: 'Đã cập nhật cấu hình đối soát tự động (T+1)', data })
-}
 export async function withdrawMerchantFunds(req: RequestWithContext, res: Response) {
   const merchant = await findMerchantById(String(req.params.id))
   requireOwner(req, merchant.ownerId)
@@ -135,17 +126,6 @@ export async function withdrawMerchantFunds(req: RequestWithContext, res: Respon
     requestId: req.requestId
   })
   return res.status(201).json({ success: true, message: 'Rút tiền từ ví Merchant thành công', data })
-}
-export async function runMerchantTPlusOne(req: RequestWithContext, res: Response) {
-  const merchant = await findMerchantById(String(req.params.id))
-  requireOwner(req, merchant.ownerId)
-  if (merchant.status !== 'APPROVED') throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
-  const data = await runTPlusOneSettlementForMerchant({
-    merchantId: merchant.id,
-    requestId: req.requestId,
-    silentIfEmpty: false
-  })
-  return res.status(201).json({ success: true, message: 'Đã hoàn tất đối soát T+1 về tài khoản ngân hàng', data })
 }
 export async function getMerchants(req: RequestWithContext, res: Response) {
   requireAdmin(req)
