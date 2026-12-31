@@ -19,7 +19,7 @@ import {
 const ACCESS_TOKEN_EXPIRATION = '15m'
 const REFRESH_TOKEN_EXPIRATION_MS = 14 * 24 * 60 * 60 * 1000 // 14 ngày
 const RESET_CODE_TTL_SECONDS = 10 * 60 // 10 phút
-const SIGNUP_VERIFY_TTL_SECONDS = 10 * 60 // 10 phút
+const SIGNUP_VERIFY_TTL_SECONDS = 15 * 60 // 15 phút
 const RESET_CODE_MAX_ATTEMPTS = 5
 const PIN_MAX_FAILED_ATTEMPTS = 5
 const PIN_LOCKOUT_DURATION_MS = 30 * 60 * 1000
@@ -29,8 +29,22 @@ export { generateAlphanumericResetCode }
 const resetKeyForEmail = (email: string): string =>
   `pwdreset:${hashToken(email.trim().toLowerCase())}`
 
-const signUpConfirmKeyForEmail = (email: string): string =>
-  `signupconfirm:${hashToken(email.trim().toLowerCase())}`
+const signUpConfirmKeyForToken = (token: string): string =>
+  `signupconfirm:${hashToken(token.trim())}`
+
+const resolveClientBaseUrl = (requestOrigin?: string): string => {
+  if (requestOrigin) {
+    try {
+      const parsed = new URL(requestOrigin.trim())
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin
+      }
+    } catch {
+      // Fallback to configured CLIENT_URL
+    }
+  }
+  return env.clientUrl.replace(/\/+$/, '')
+}
 
 // Chuỗi bcrypt hash giả lập để bảo vệ Constant-Time chống Timing Attack khi user không tồn tại
 const DUMMY_BCRYPT_HASH = '$2b$10$e8wz7902EwB6u5kCj81HDeP78F1G7N8tqgVn5vV.5N4Cq3wE2bH2S'
@@ -44,9 +58,9 @@ const hashToken = (token: string): string => {
 
 export const AuthService = {
   /**
-   * 1. Đăng ký tài khoản bước 1: kiểm tra thông tin, lưu tạm vào Redis và gửi mã xác nhận 6 ký tự về Gmail
+   * 1. Đăng ký tài khoản bước 1: kiểm tra thông tin, lưu tạm vào Redis và gửi email kèm nút "Xác nhận tài khoản"
    */
-  signUp: async (input: SignUpInput) => {
+  signUp: async (input: SignUpInput, requestOrigin?: string) => {
     const { phone, email, password, username, firstName, lastName } = input
     const normalizedEmail = email.trim().toLowerCase()
 
@@ -75,8 +89,8 @@ export const AuthService = {
 
     // Mã hóa mật khẩu trước khi lưu tạm vào Redis
     const passwordHash = await bcrypt.hash(password, 10)
-    const code = generateAlphanumericResetCode()
-    const confirmKey = signUpConfirmKeyForEmail(normalizedEmail)
+    const token = crypto.randomBytes(32).toString('hex')
+    const confirmKey = signUpConfirmKeyForToken(token)
 
     await redisClient.set(
       confirmKey,
@@ -86,16 +100,17 @@ export const AuthService = {
         username,
         firstName,
         lastName,
-        passwordHash,
-        codeHash: hashToken(code),
-        attempts: 0
+        passwordHash
       }),
       'EX',
       SIGNUP_VERIFY_TTL_SECONDS
     )
 
+    const baseUrl = resolveClientBaseUrl(requestOrigin)
+    const verifyUrl = `${baseUrl}/verify-email?token=${encodeURIComponent(token)}`
+
     try {
-      await sendSignUpVerificationEmail(normalizedEmail, `${lastName} ${firstName}`.trim(), code)
+      await sendSignUpVerificationEmail(normalizedEmail, `${lastName} ${firstName}`.trim(), verifyUrl)
     } catch (err) {
       console.error('[Auth Service] Gửi email xác nhận đăng ký thất bại:', err)
       await redisClient.del(confirmKey)
@@ -106,23 +121,22 @@ export const AuthService = {
       pendingVerification: true,
       email: normalizedEmail,
       expiresInSeconds: SIGNUP_VERIFY_TTL_SECONDS,
-      message: 'Đã gửi mã xác nhận 6 ký tự tới Gmail của bạn.'
+      message: 'Đã gửi email xác nhận. Vui lòng mở Gmail và bấm nút Xác nhận tài khoản.'
     }
   },
 
   /**
-   * 1b. Nhập mã xác nhận 6 ký tự từ Gmail để chính thức tạo tài khoản FinVault
+   * 1b. Xác nhận nút trong email để chính thức tạo tài khoản FinVault
    */
   verifySignUpEmail: async (input: VerifySignUpEmailInput) => {
-    const normalizedEmail = input.email.trim().toLowerCase()
-    const confirmKey = signUpConfirmKeyForEmail(normalizedEmail)
+    const confirmKey = signUpConfirmKeyForToken(input.token)
     const raw = await redisClient.get(confirmKey)
 
     if (!raw) {
       throw new AppError(
         400,
-        'EMAIL_CODE_EXPIRED',
-        'Mã xác nhận đã hết hạn hoặc chưa được gửi. Vui lòng gửi lại mã mới.'
+        'SIGNUP_TOKEN_EXPIRED',
+        'Liên kết xác nhận tài khoản đã hết hạn hoặc đã được sử dụng. Vui lòng đăng ký lại.'
       )
     }
 
@@ -133,49 +147,12 @@ export const AuthService = {
       firstName: string
       lastName: string
       passwordHash: string
-      codeHash: string
-      attempts: number
     }
     try {
       pending = JSON.parse(raw)
     } catch {
       await redisClient.del(confirmKey)
-      throw new AppError(400, 'EMAIL_CODE_EXPIRED', 'Mã xác nhận không hợp lệ. Vui lòng gửi lại mã mới.')
-    }
-
-    if (pending.attempts >= RESET_CODE_MAX_ATTEMPTS) {
-      await redisClient.del(confirmKey)
-      throw new AppError(
-        429,
-        'EMAIL_CODE_TOO_MANY_ATTEMPTS',
-        'Bạn đã nhập sai mã xác nhận quá nhiều lần. Vui lòng gửi lại mã mới.'
-      )
-    }
-
-    const candidateHash = hashToken(input.code.trim().toUpperCase())
-    const expectedBuf = Buffer.from(pending.codeHash, 'hex')
-    const candidateBuf = Buffer.from(candidateHash, 'hex')
-    const isCodeMatch =
-      expectedBuf.length === candidateBuf.length && crypto.timingSafeEqual(expectedBuf, candidateBuf)
-
-    if (!isCodeMatch) {
-      const nextAttempts = pending.attempts + 1
-      if (nextAttempts >= RESET_CODE_MAX_ATTEMPTS) {
-        await redisClient.del(confirmKey)
-        throw new AppError(
-          429,
-          'EMAIL_CODE_TOO_MANY_ATTEMPTS',
-          'Bạn đã nhập sai mã xác nhận quá nhiều lần. Vui lòng gửi lại mã mới.'
-        )
-      }
-      const ttl = await redisClient.ttl(confirmKey)
-      await redisClient.set(
-        confirmKey,
-        JSON.stringify({ ...pending, attempts: nextAttempts }),
-        'EX',
-        ttl > 0 ? ttl : SIGNUP_VERIFY_TTL_SECONDS
-      )
-      throw new AppError(400, 'EMAIL_CODE_INVALID', 'Mã xác nhận không đúng. Vui lòng kiểm tra lại Gmail.')
+      throw new AppError(400, 'SIGNUP_TOKEN_EXPIRED', 'Liên kết xác nhận tài khoản không hợp lệ. Vui lòng đăng ký lại.')
     }
 
     const existing = await prisma.user.findFirst({
