@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  sendSignUpCodeSchema,
   signUpSchema,
+  verifySignUpEmailSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
   changePasswordByPinSchema
@@ -79,33 +79,31 @@ test('changePasswordByPinSchema requires 6-digit PIN and matching newPassword', 
   assert.equal(mismatch.success, false)
 })
 
-test('sendSignUpCodeSchema requires @gmail.com and signUpSchema requires 6-char alphanumeric emailCode', () => {
-  const okEmail = sendSignUpCodeSchema.safeParse({ email: '  Test.User@GMAIL.com ' })
-  assert.equal(okEmail.success, true)
-  if (okEmail.success) assert.equal(okEmail.data.email, 'test.user@gmail.com')
-
-  const badEmail = sendSignUpCodeSchema.safeParse({ email: 'test@yahoo.com' })
-  assert.equal(badEmail.success, false)
-
+test('signUpSchema validates registration fields and verifySignUpEmailSchema validates token', () => {
   const okSignUp = signUpSchema.safeParse({
     phone: '0912345678',
-    email: 'test.user@gmail.com',
-    emailCode: 'a7k9m2',
+    email: '  Test.User@GMAIL.com ',
     password: 'Password123',
     username: 'testuser',
     firstName: 'An',
     lastName: 'Nguyen'
   })
   assert.equal(okSignUp.success, true)
-  if (okSignUp.success) assert.equal(okSignUp.data.emailCode, 'A7K9M2')
+  if (okSignUp.success) assert.equal(okSignUp.data.email, 'test.user@gmail.com')
 
-  const missingCode = signUpSchema.safeParse({
+  const badEmail = signUpSchema.safeParse({
     phone: '0912345678',
-    email: 'test.user@gmail.com',
+    email: 'test@yahoo.com',
     password: 'Password123',
     username: 'testuser',
     firstName: 'An',
     lastName: 'Nguyen'
   })
-  assert.equal(missingCode.success, false)
+  assert.equal(badEmail.success, false)
+
+  const okToken = verifySignUpEmailSchema.safeParse({ token: '0123456789abcdef0123456789abcdef' })
+  assert.equal(okToken.success, true)
+
+  const shortToken = verifySignUpEmailSchema.safeParse({ token: 'short' })
+  assert.equal(shortToken.success, false)
 })

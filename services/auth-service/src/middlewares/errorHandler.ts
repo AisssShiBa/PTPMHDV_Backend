@@ -30,13 +30,21 @@ export const errorHandler = (
 
   // 2. Lỗi do Zod validation ném ra
   if (err instanceof ZodError) {
+    const fields: Record<string, string> = {}
+    for (const issue of err.issues) {
+      const key = issue.path.join('.')
+      if (key && !fields[key]) {
+        fields[key] = issue.message
+      }
+    }
     const firstIssue = err.issues[0]
     const message = firstIssue ? `${firstIssue.path.join('.')}: ${firstIssue.message}` : 'Dữ liệu đầu vào không hợp lệ'
     return res.status(400).json({
       success: false,
       error: {
         code: 'VALIDATION_ERROR',
-        message
+        message,
+        details: { fields }
       },
       requestId
     })
@@ -44,12 +52,14 @@ export const errorHandler = (
 
   // 3. Lỗi do Prisma ném ra (P2002: Trùng lặp trường duy nhất)
   if (err.code === 'P2002') {
-    const target = (err.meta?.target as string[])?.join(', ') || 'Tài nguyên'
+    const targets = (err.meta?.target as string[]) || []
+    const target = targets.join(', ') || 'Tài nguyên'
     return res.status(409).json({
       success: false,
       error: {
         code: 'DUPLICATE_RESOURCE',
-        message: `${target} đã được sử dụng trong hệ thống`
+        message: `${target} đã được sử dụng trong hệ thống`,
+        details: targets[0] ? { field: targets[0] } : undefined
       },
       requestId
     })

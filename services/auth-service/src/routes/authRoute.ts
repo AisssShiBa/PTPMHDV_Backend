@@ -1,7 +1,7 @@
 import express from 'express'
 import {
-  sendSignUpCode,
   signUp,
+  verifySignUpEmail,
   signIn,
   refresh,
   signOut,
@@ -13,8 +13,8 @@ import { authenticateServiceRequest } from '../middlewares/authenticateServiceRe
 import { validateRequest } from '../middlewares/validateRequest'
 import { rateLimiter } from '../middlewares/rateLimiter'
 import {
-  sendSignUpCodeSchema,
   signUpSchema,
+  verifySignUpEmailSchema,
   signInSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
@@ -23,20 +23,20 @@ import {
 
 const router = express.Router()
 
-// 0. Gửi mã xác thực email trước khi đăng ký tài khoản
-router.post(
-  '/signup/send-code',
-  rateLimiter(15 * 60 * 1000, 15),
-  validateRequest(sendSignUpCodeSchema),
-  sendSignUpCode
-)
-
-// 1. Đăng ký tài khoản (Có giới hạn tần suất và validate dữ liệu)
+// 1. Đăng ký tài khoản: gửi email chứa nút xác nhận tài khoản
 router.post(
   '/signup',
   rateLimiter(15 * 60 * 1000, 30),
   validateRequest(signUpSchema),
   signUp
+)
+
+// 1b. Xác nhận tài khoản từ nút trong email để tạo tài khoản
+router.post(
+  '/signup/verify',
+  rateLimiter(15 * 60 * 1000, 30),
+  validateRequest(verifySignUpEmailSchema),
+  verifySignUpEmail
 )
 
 // 2. Đăng nhập hệ thống (Có giới hạn tần suất và validate dữ liệu)

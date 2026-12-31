@@ -71,7 +71,13 @@ async function sendSmtpCommand(
   return resp
 }
 
-async function sendViaSmtp(config: SmtpConfig, to: string, subject: string, textBody: string): Promise<void> {
+async function sendViaSmtp(
+  config: SmtpConfig,
+  to: string,
+  subject: string,
+  body: string,
+  contentType: 'text/plain' | 'text/html' = 'text/plain'
+): Promise<void> {
   let socket: net.Socket | tls.TLSSocket = config.secure
     ? tls.connect({ host: config.host, port: config.port, servername: config.host, timeout: 10000 })
     : net.connect({ host: config.host, port: config.port, timeout: 10000 })
@@ -100,15 +106,16 @@ async function sendViaSmtp(config: SmtpConfig, to: string, subject: string, text
     await sendSmtpCommand(socket, 'DATA', '354')
 
     const encodedSubject = `=?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`
+    const encodedBody = Buffer.from(body, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n').trimEnd()
     const message = [
       `From: ${config.from}`,
       `To: <${to}>`,
       `Subject: ${encodedSubject}`,
       'MIME-Version: 1.0',
-      'Content-Type: text/plain; charset=UTF-8',
-      'Content-Transfer-Encoding: 8bit',
+      `Content-Type: ${contentType}; charset=UTF-8`,
+      'Content-Transfer-Encoding: base64',
       '',
-      textBody,
+      encodedBody,
       '.'
     ].join('\r\n')
 
@@ -149,28 +156,59 @@ export async function sendPasswordResetEmail(to: string, code: string): Promise<
   return { delivered: true }
 }
 
-export async function sendSignUpVerificationEmail(to: string, code: string): Promise<{ delivered: boolean }> {
+function escapeHtml(input: string): string {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+export async function sendSignUpVerificationEmail(
+  to: string,
+  fullName: string,
+  verifyUrl: string
+): Promise<{ delivered: boolean }> {
   const config = getSmtpConfig()
-  const subject = '[FinVault] Mã xác thực email đăng ký tài khoản'
-  const body = [
-    'Xin chào,',
-    '',
-    `Mã xác thực email đăng ký tài khoản FinVault của bạn là: ${code}`,
-    '',
-    'Mã có hiệu lực trong 10 phút và chỉ sử dụng được 1 lần.',
-    'Nếu bạn không thực hiện đăng ký tài khoản, vui lòng bỏ qua email này.',
-    '',
-    'Trân trọng,',
-    'Đội ngũ FinVault'
-  ].join('\r\n')
+  const subject = '[FinVault] Xác nhận đăng ký tài khoản ví điện tử'
+  const safeName = escapeHtml(fullName || 'bạn')
+  const safeUrl = escapeHtml(verifyUrl)
+  const htmlBody = `<!doctype html>
+<html lang="vi">
+  <body style="margin:0;padding:24px;background-color:#f4f7f6;font-family:Arial,Helvetica,sans-serif;color:#111827;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e5e7eb;overflow:hidden;">
+      <tr>
+        <td style="padding:28px 32px;background:#065f46;color:#ffffff;">
+          <h1 style="margin:0;font-size:20px;line-height:1.3;">Xác nhận tài khoản FinVault</h1>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:28px 32px;font-size:15px;line-height:1.6;">
+          <p style="margin:0 0 16px;">Xin chào <strong>${safeName}</strong>,</p>
+          <p style="margin:0 0 24px;">Cảm ơn bạn đã đăng ký ví điện tử <strong>FinVault</strong>. Vui lòng bấm vào nút bên dưới để xác nhận địa chỉ email và hoàn tất tạo tài khoản:</p>
+          <p style="margin:0 0 24px;text-align:center;">
+            <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;background-color:#047857;color:#ffffff;text-decoration:none;font-weight:700;border-radius:10px;font-size:15px;">
+              Xác nhận tài khoản
+            </a>
+          </p>
+          <p style="margin:0 0 12px;font-size:13px;color:#4b5563;">Liên kết xác nhận có hiệu lực trong <strong>15 phút</strong> và chỉ sử dụng được 1 lần.</p>
+          <p style="margin:0 0 8px;font-size:12px;color:#6b7280;">Nếu nút không hoạt động, hãy sao chép đường dẫn sau và dán vào trình duyệt:</p>
+          <p style="margin:0 0 20px;font-size:12px;word-break:break-all;color:#047857;"><a href="${safeUrl}" style="color:#047857;">${safeUrl}</a></p>
+          <p style="margin:0;font-size:13px;color:#6b7280;">Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email.</p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`
 
   if (!config) {
     if (process.env.NODE_ENV !== 'test') {
-      console.log(`[Auth Mailer] SMTP chưa cấu hình — Mã xác thực đăng ký cho ${to}: ${code}`)
+      console.log(`[Auth Mailer] SMTP chưa cấu hình — Liên kết xác nhận đăng ký cho ${to}: ${verifyUrl}`)
     }
     return { delivered: false }
   }
 
-  await sendViaSmtp(config, to, subject, body)
+  await sendViaSmtp(config, to, subject, htmlBody, 'text/html')
   return { delivered: true }
 }

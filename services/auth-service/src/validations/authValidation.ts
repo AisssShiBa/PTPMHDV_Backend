@@ -3,17 +3,6 @@ import { z } from 'zod'
 export const PHONE_REGEX = /^0\d{9}$/
 export const GMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@gmail\.com$/i
 
-export const sendSignUpCodeSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .email('Email không hợp lệ')
-    .regex(GMAIL_REGEX, 'Vui lòng sử dụng địa chỉ @gmail.com')
-})
-
-export type SendSignUpCodeInput = z.infer<typeof sendSignUpCodeSchema>
-
 export const signUpSchema = z.object({
   phone: z
     .string()
@@ -25,11 +14,6 @@ export const signUpSchema = z.object({
     .toLowerCase()
     .email('Email không hợp lệ')
     .regex(GMAIL_REGEX, 'Vui lòng sử dụng địa chỉ @gmail.com'),
-  emailCode: z
-    .string()
-    .trim()
-    .regex(/^[A-Za-z0-9]{6}$/, 'Mã xác thực email phải gồm đúng 6 ký tự chữ và số')
-    .transform((val) => val.toUpperCase()),
   password: z.string().min(6, 'Mật khẩu phải có ít nhất 6 ký tự').max(128, 'Mật khẩu tối đa 128 ký tự'),
   username: z.string().trim().min(3, 'Tên đăng nhập phải có ít nhất 3 ký tự').max(50, 'Tên đăng nhập tối đa 50 ký tự'),
   firstName: z.string().trim().min(1, 'Tên là bắt buộc').max(50, 'Tên tối đa 50 ký tự'),
@@ -37,6 +21,16 @@ export const signUpSchema = z.object({
 })
 
 export type SignUpInput = z.infer<typeof signUpSchema>
+
+export const verifySignUpEmailSchema = z.object({
+  token: z
+    .string()
+    .trim()
+    .min(16, 'Liên kết xác nhận tài khoản không hợp lệ')
+    .max(256, 'Liên kết xác nhận tài khoản không hợp lệ')
+})
+
+export type VerifySignUpEmailInput = z.infer<typeof verifySignUpEmailSchema>
 
 export const signInSchema = z.object({
   username: z

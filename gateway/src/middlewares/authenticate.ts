@@ -28,7 +28,7 @@ interface PublicRoute {
    ========================================================================== */
 const PUBLIC_ROUTES: PublicRoute[] = [
     { method: 'POST', path: '/api/auth/signup' },
-    { method: 'POST', path: '/api/auth/signup/send-code' },
+    { method: 'POST', path: '/api/auth/signup/verify' },
     { method: 'POST', path: '/api/auth/signin' },
     { method: 'POST', path: '/api/auth/refresh' },
     { method: 'POST', path: '/api/auth/signout' },

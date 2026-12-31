@@ -63,20 +63,20 @@ const extractRefreshToken = (req: Request): string | undefined => {
 }
 
 /**
- * 0. Gửi mã xác thực email 6 ký tự trước khi đăng ký tài khoản
+ * 1. Đăng ký tài khoản: gửi email chứa nút "Xác nhận tài khoản"
  */
-export const sendSignUpCode = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
-  const result = await AuthService.sendSignUpEmailCode(req.body)
+export const signUp = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
+  const originHeader = req.get('origin') || req.get('referer')
+  const result = await AuthService.signUp(req.body, originHeader)
   return success(res, 200, result, result.message)
 })
 
 /**
- * 1. Đăng ký tài khoản người dùng mới
+ * 1b. Xác nhận nút trong email để hoàn tất tạo tài khoản
  */
-export const signUp = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
-  const requestId = (req as any).requestId
-  const result = await AuthService.signUp(req.body, requestId)
-  return success(res, 201, result, 'Đăng ký thành công')
+export const verifySignUpEmail = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
+  const result = await AuthService.verifySignUpEmail(req.body)
+  return success(res, 201, result, result.message)
 })
 
 /**
