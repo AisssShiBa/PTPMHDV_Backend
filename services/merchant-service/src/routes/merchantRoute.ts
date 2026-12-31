@@ -36,8 +36,6 @@ router.post('/qr/resolve', qrResolveRateLimit, validate(schema.resolveOutletQrSc
 router.post('/:id/outlets', validate(schema.createOutletSchema), controller.createMerchantOutlet)
 router.get('/:id/outlets', validate(schema.listOutletsSchema), controller.getMerchantOutlets)
 router.get('/:id/outlets/:outletId/qr', validate(schema.getOutletQrSchema), controller.getMerchantOutletQr)
-router.post('/:id/api-keys', validate(schema.createApiKeySchema), controller.createMerchantApiKey)
-router.delete('/:id/api-keys/:keyId', validate(schema.revokeApiKeySchema), controller.revokeMerchantApiKey)
 router.get('/:id/wallet', validate(idSchema), controller.getMerchantWallet)
 router.get('/:id/active', validate(idSchema), controller.checkMerchantActive)
 router.get('/:id', validate(idSchema), controller.getMerchantById)

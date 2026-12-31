@@ -5,7 +5,6 @@ import { requireAdmin, requireOwner } from '../utils/access'
 import { HttpError } from '../utils/errors'
 import { findMerchantById, register, changeStatus, updateProfile } from '../services/merchant.service'
 import { createOutlet, listOutlets, getOutletQr, verifyScannedOutletQr, resolveOutletQr } from '../services/outlet.service'
-import { issueApiKey, revokeApiKey } from '../services/merchant-api-key.service'
 import { getMerchantWalletBalance } from '../services/merchant-wallet.service'
 
 export async function registerMerchant(req: RequestWithContext, res: Response) {
@@ -87,20 +86,6 @@ export async function resolveMerchantOutletQr(req: RequestWithContext, res: Resp
   const resolved = await resolveOutletQr(req.body.token, Boolean(req.isInternalCall))
   res.setHeader('Cache-Control', 'no-store')
   return res.json({ success: true, message: 'Success', data: resolved })
-}
-export async function createMerchantApiKey(req: RequestWithContext, res: Response) {
-  const merchant = await findMerchantById(String(req.params.id))
-  requireOwner(req, merchant.ownerId)
-  if (merchant.status !== 'APPROVED') throw new HttpError(409, 'MERCHANT_NOT_APPROVED', 'Merchant is not approved')
-  const key = await issueApiKey(merchant.id)
-  res.setHeader('Cache-Control', 'no-store')
-  return res.status(201).json({ success: true, message: 'Success', data: key })
-}
-export async function revokeMerchantApiKey(req: RequestWithContext, res: Response) {
-  const merchant = await findMerchantById(String(req.params.id))
-  requireOwner(req, merchant.ownerId)
-  const key = await revokeApiKey(merchant.id, String(req.params.keyId))
-  return res.json({ success: true, message: 'Success', data: key })
 }
 export async function getMerchantWallet(req: RequestWithContext, res: Response) {
   const merchant = await findMerchantById(String(req.params.id))
