@@ -63,16 +63,15 @@ const extractRefreshToken = (req: Request): string | undefined => {
 }
 
 /**
- * 1. Đăng ký tài khoản: gửi email chứa nút "Xác nhận tài khoản"
+ * 1. Đăng ký tài khoản: gửi mã xác nhận 6 ký tự về Gmail
  */
 export const signUp = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
-  const originHeader = req.get('origin') || req.get('referer')
-  const result = await AuthService.signUp(req.body, originHeader)
+  const result = await AuthService.signUp(req.body)
   return success(res, 200, result, result.message)
 })
 
 /**
- * 1b. Xác nhận nút trong email để hoàn tất tạo tài khoản
+ * 1b. Nhập mã xác nhận 6 ký tự từ Gmail để hoàn tất tạo tài khoản
  */
 export const verifySignUpEmail = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
   const result = await AuthService.verifySignUpEmail(req.body)

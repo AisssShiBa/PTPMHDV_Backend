@@ -101,9 +101,19 @@ test('signUpSchema validates registration fields and verifySignUpEmailSchema val
   })
   assert.equal(badEmail.success, false)
 
-  const okToken = verifySignUpEmailSchema.safeParse({ token: '0123456789abcdef0123456789abcdef' })
-  assert.equal(okToken.success, true)
+  const okVerify = verifySignUpEmailSchema.safeParse({
+    email: '  Test.User@GMAIL.com ',
+    code: 'a7k9m2'
+  })
+  assert.equal(okVerify.success, true)
+  if (okVerify.success) {
+    assert.equal(okVerify.data.email, 'test.user@gmail.com')
+    assert.equal(okVerify.data.code, 'A7K9M2')
+  }
 
-  const shortToken = verifySignUpEmailSchema.safeParse({ token: 'short' })
-  assert.equal(shortToken.success, false)
+  const badCode = verifySignUpEmailSchema.safeParse({
+    email: 'test.user@gmail.com',
+    code: '123'
+  })
+  assert.equal(badCode.success, false)
 })

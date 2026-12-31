@@ -23,11 +23,17 @@ export const signUpSchema = z.object({
 export type SignUpInput = z.infer<typeof signUpSchema>
 
 export const verifySignUpEmailSchema = z.object({
-  token: z
+  email: z
     .string()
     .trim()
-    .min(16, 'Liên kết xác nhận tài khoản không hợp lệ')
-    .max(256, 'Liên kết xác nhận tài khoản không hợp lệ')
+    .toLowerCase()
+    .email('Email không hợp lệ')
+    .regex(GMAIL_REGEX, 'Vui lòng sử dụng địa chỉ @gmail.com'),
+  code: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9]{6}$/, 'Mã xác nhận phải gồm đúng 6 ký tự chữ và số')
+    .transform((val) => val.toUpperCase())
 })
 
 export type VerifySignUpEmailInput = z.infer<typeof verifySignUpEmailSchema>
