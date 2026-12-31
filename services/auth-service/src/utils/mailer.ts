@@ -148,3 +148,29 @@ export async function sendPasswordResetEmail(to: string, code: string): Promise<
   await sendViaSmtp(config, to, subject, body)
   return { delivered: true }
 }
+
+export async function sendSignUpVerificationEmail(to: string, code: string): Promise<{ delivered: boolean }> {
+  const config = getSmtpConfig()
+  const subject = '[FinVault] Mã xác thực email đăng ký tài khoản'
+  const body = [
+    'Xin chào,',
+    '',
+    `Mã xác thực email đăng ký tài khoản FinVault của bạn là: ${code}`,
+    '',
+    'Mã có hiệu lực trong 10 phút và chỉ sử dụng được 1 lần.',
+    'Nếu bạn không thực hiện đăng ký tài khoản, vui lòng bỏ qua email này.',
+    '',
+    'Trân trọng,',
+    'Đội ngũ FinVault'
+  ].join('\r\n')
+
+  if (!config) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.log(`[Auth Mailer] SMTP chưa cấu hình — Mã xác thực đăng ký cho ${to}: ${code}`)
+    }
+    return { delivered: false }
+  }
+
+  await sendViaSmtp(config, to, subject, body)
+  return { delivered: true }
+}

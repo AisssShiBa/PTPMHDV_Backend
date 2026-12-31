@@ -63,6 +63,14 @@ const extractRefreshToken = (req: Request): string | undefined => {
 }
 
 /**
+ * 0. Gửi mã xác thực email 6 ký tự trước khi đăng ký tài khoản
+ */
+export const sendSignUpCode = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
+  const result = await AuthService.sendSignUpEmailCode(req.body)
+  return success(res, 200, result, result.message)
+})
+
+/**
  * 1. Đăng ký tài khoản người dùng mới
  */
 export const signUp = asyncHandler(async (req: Request, res: Response): Promise<Response> => {

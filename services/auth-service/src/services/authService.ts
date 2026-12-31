@@ -5,9 +5,10 @@ import { prisma } from '../config/prisma'
 import { env } from '../config/env'
 import { redisClient } from '../config/redis'
 import { AppError } from '../utils/errors'
-import { sendPasswordResetEmail } from '../utils/mailer'
+import { sendPasswordResetEmail, sendSignUpVerificationEmail } from '../utils/mailer'
 import { generateAlphanumericResetCode } from '../utils/resetCode'
 import {
+  SendSignUpCodeInput,
   SignUpInput,
   SignInInput,
   ForgotPasswordInput,
@@ -27,6 +28,9 @@ export { generateAlphanumericResetCode }
 const resetKeyForEmail = (email: string): string =>
   `pwdreset:${hashToken(email.trim().toLowerCase())}`
 
+const signUpVerifyKeyForEmail = (email: string): string =>
+  `signupverify:${hashToken(email.trim().toLowerCase())}`
+
 // Chuỗi bcrypt hash giả lập để bảo vệ Constant-Time chống Timing Attack khi user không tồn tại
 const DUMMY_BCRYPT_HASH = '$2b$10$e8wz7902EwB6u5kCj81HDeP78F1G7N8tqgVn5vV.5N4Cq3wE2bH2S'
 
@@ -39,15 +43,92 @@ const hashToken = (token: string): string => {
 
 export const AuthService = {
   /**
-   * 1. Đăng ký tài khoản người dùng mới
+   * 0. Gửi mã xác thực email 6 ký tự (chữ & số) trước khi đăng ký
+   */
+  sendSignUpEmailCode: async (input: SendSignUpCodeInput) => {
+    const email = input.email.trim().toLowerCase()
+
+    const existingEmail = await prisma.user.findUnique({ where: { email } })
+    if (existingEmail) {
+      throw new AppError(409, 'DUPLICATE_RESOURCE', 'Gmail đã được sử dụng')
+    }
+
+    const code = generateAlphanumericResetCode()
+    const payload = JSON.stringify({
+      codeHash: hashToken(code),
+      attempts: 0
+    })
+
+    await redisClient.set(signUpVerifyKeyForEmail(email), payload, 'EX', RESET_CODE_TTL_SECONDS)
+
+    try {
+      await sendSignUpVerificationEmail(email, code)
+    } catch (err) {
+      console.error('[Auth Service] Gửi email xác thực đăng ký thất bại:', err)
+      await redisClient.del(signUpVerifyKeyForEmail(email))
+      throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'Không thể gửi email xác thực lúc này. Vui lòng thử lại sau.')
+    }
+
+    return {
+      sent: true,
+      expiresInSeconds: RESET_CODE_TTL_SECONDS,
+      message: 'Mã xác thực 6 ký tự đã được gửi tới Gmail của bạn.'
+    }
+  },
+
+  /**
+   * 1. Đăng ký tài khoản người dùng mới (bắt buộc xác thực mã email)
    */
   signUp: async (input: SignUpInput, requestId?: string) => {
-    const { phone, email, password, username, firstName, lastName } = input
+    const { phone, email, emailCode, password, username, firstName, lastName } = input
+    const normalizedEmail = email.trim().toLowerCase()
+    const verifyKey = signUpVerifyKeyForEmail(normalizedEmail)
+
+    // Xác thực mã email 6 ký tự trong Redis
+    const raw = await redisClient.get(verifyKey)
+    if (!raw) {
+      throw new AppError(400, 'EMAIL_CODE_EXPIRED', 'Mã xác thực email đã hết hạn hoặc chưa được gửi. Vui lòng gửi mã mới.')
+    }
+
+    let record: { codeHash: string; attempts: number }
+    try {
+      record = JSON.parse(raw)
+    } catch {
+      await redisClient.del(verifyKey)
+      throw new AppError(400, 'EMAIL_CODE_EXPIRED', 'Mã xác thực email không hợp lệ. Vui lòng gửi mã mới.')
+    }
+
+    if (record.attempts >= RESET_CODE_MAX_ATTEMPTS) {
+      await redisClient.del(verifyKey)
+      throw new AppError(429, 'EMAIL_CODE_TOO_MANY_ATTEMPTS', 'Bạn đã nhập sai mã xác thực quá nhiều lần. Vui lòng gửi lại mã mới.')
+    }
+
+    const candidateHash = hashToken(emailCode.trim().toUpperCase())
+    const expectedBuf = Buffer.from(record.codeHash, 'hex')
+    const candidateBuf = Buffer.from(candidateHash, 'hex')
+    const isCodeMatch =
+      expectedBuf.length === candidateBuf.length && crypto.timingSafeEqual(expectedBuf, candidateBuf)
+
+    if (!isCodeMatch) {
+      const nextAttempts = record.attempts + 1
+      if (nextAttempts >= RESET_CODE_MAX_ATTEMPTS) {
+        await redisClient.del(verifyKey)
+        throw new AppError(429, 'EMAIL_CODE_TOO_MANY_ATTEMPTS', 'Bạn đã nhập sai mã xác thực quá nhiều lần. Vui lòng gửi lại mã mới.')
+      }
+      const ttl = await redisClient.ttl(verifyKey)
+      await redisClient.set(
+        verifyKey,
+        JSON.stringify({ codeHash: record.codeHash, attempts: nextAttempts }),
+        'EX',
+        ttl > 0 ? ttl : RESET_CODE_TTL_SECONDS
+      )
+      throw new AppError(400, 'EMAIL_CODE_INVALID', 'Mã xác thực email không đúng. Vui lòng kiểm tra lại.')
+    }
 
     // Kiểm tra trùng lặp SĐT, Gmail hoặc tên đăng nhập
     const existing = await prisma.user.findFirst({
       where: {
-        OR: [{ phone }, { email }, { username }]
+        OR: [{ phone }, { email: normalizedEmail }, { username }]
       }
     })
 
@@ -55,7 +136,7 @@ export const AuthService = {
       const field =
         existing.phone === phone
           ? 'Số điện thoại'
-          : existing.email === email
+          : existing.email === normalizedEmail
             ? 'Gmail'
             : 'Tên đăng nhập'
       throw new AppError(409, 'DUPLICATE_RESOURCE', `${field} đã được sử dụng`)
@@ -74,7 +155,7 @@ export const AuthService = {
           phone,
           firstName,
           lastName,
-          email,
+          email: normalizedEmail,
           password: hashedPassword
         }
       })
@@ -97,6 +178,8 @@ export const AuthService = {
 
       return user
     })
+
+    await redisClient.del(verifyKey)
 
     return {
       userId: newUser.id,

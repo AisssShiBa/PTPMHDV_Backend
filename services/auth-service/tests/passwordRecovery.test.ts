@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  sendSignUpCodeSchema,
+  signUpSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
   changePasswordByPinSchema
@@ -75,4 +77,35 @@ test('changePasswordByPinSchema requires 6-digit PIN and matching newPassword', 
     confirmNewPassword: 'OtherPassword'
   })
   assert.equal(mismatch.success, false)
+})
+
+test('sendSignUpCodeSchema requires @gmail.com and signUpSchema requires 6-char alphanumeric emailCode', () => {
+  const okEmail = sendSignUpCodeSchema.safeParse({ email: '  Test.User@GMAIL.com ' })
+  assert.equal(okEmail.success, true)
+  if (okEmail.success) assert.equal(okEmail.data.email, 'test.user@gmail.com')
+
+  const badEmail = sendSignUpCodeSchema.safeParse({ email: 'test@yahoo.com' })
+  assert.equal(badEmail.success, false)
+
+  const okSignUp = signUpSchema.safeParse({
+    phone: '0912345678',
+    email: 'test.user@gmail.com',
+    emailCode: 'a7k9m2',
+    password: 'Password123',
+    username: 'testuser',
+    firstName: 'An',
+    lastName: 'Nguyen'
+  })
+  assert.equal(okSignUp.success, true)
+  if (okSignUp.success) assert.equal(okSignUp.data.emailCode, 'A7K9M2')
+
+  const missingCode = signUpSchema.safeParse({
+    phone: '0912345678',
+    email: 'test.user@gmail.com',
+    password: 'Password123',
+    username: 'testuser',
+    firstName: 'An',
+    lastName: 'Nguyen'
+  })
+  assert.equal(missingCode.success, false)
 })
