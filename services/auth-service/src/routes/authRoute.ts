@@ -3,11 +3,21 @@ import {
   signUp,
   signIn,
   refresh,
-  signOut
+  signOut,
+  forgotPassword,
+  resetPassword,
+  changePassword
 } from '../controllers/authController'
+import { authenticateServiceRequest } from '../middlewares/authenticateServiceRequest'
 import { validateRequest } from '../middlewares/validateRequest'
 import { rateLimiter } from '../middlewares/rateLimiter'
-import { signUpSchema, signInSchema } from '../validations/authValidation'
+import {
+  signUpSchema,
+  signInSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  changePasswordByPinSchema
+} from '../validations/authValidation'
 
 const router = express.Router()
 
@@ -32,5 +42,30 @@ router.post('/refresh', refresh)
 
 // 4. Đăng xuất tài khoản
 router.post('/signout', signOut)
+
+// 5. Quên mật khẩu - gửi mã 6 ký tự (chữ + số) về email
+router.post(
+  '/forgot-password',
+  rateLimiter(15 * 60 * 1000, 10),
+  validateRequest(forgotPasswordSchema),
+  forgotPassword
+)
+
+// 6. Đặt lại mật khẩu bằng mã 6 ký tự từ email
+router.post(
+  '/reset-password',
+  rateLimiter(15 * 60 * 1000, 15),
+  validateRequest(resetPasswordSchema),
+  resetPassword
+)
+
+// 7. Đổi mật khẩu ở trang Hồ sơ chỉ cần mã PIN 6 số
+router.post(
+  '/change-password',
+  authenticateServiceRequest,
+  rateLimiter(15 * 60 * 1000, 15),
+  validateRequest(changePasswordByPinSchema),
+  changePassword
+)
 
 export default router

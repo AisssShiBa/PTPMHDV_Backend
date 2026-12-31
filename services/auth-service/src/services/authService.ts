@@ -3,11 +3,29 @@ import crypto from 'crypto'
 import jwt from 'jsonwebtoken'
 import { prisma } from '../config/prisma'
 import { env } from '../config/env'
+import { redisClient } from '../config/redis'
 import { AppError } from '../utils/errors'
-import { SignUpInput, SignInInput } from '../validations/authValidation'
+import { sendPasswordResetEmail } from '../utils/mailer'
+import { generateAlphanumericResetCode } from '../utils/resetCode'
+import {
+  SignUpInput,
+  SignInInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
+  ChangePasswordByPinInput
+} from '../validations/authValidation'
 
 const ACCESS_TOKEN_EXPIRATION = '15m'
 const REFRESH_TOKEN_EXPIRATION_MS = 14 * 24 * 60 * 60 * 1000 // 14 ngày
+const RESET_CODE_TTL_SECONDS = 10 * 60 // 10 phút
+const RESET_CODE_MAX_ATTEMPTS = 5
+const PIN_MAX_FAILED_ATTEMPTS = 5
+const PIN_LOCKOUT_DURATION_MS = 30 * 60 * 1000
+
+export { generateAlphanumericResetCode }
+
+const resetKeyForEmail = (email: string): string =>
+  `pwdreset:${hashToken(email.trim().toLowerCase())}`
 
 // Chuỗi bcrypt hash giả lập để bảo vệ Constant-Time chống Timing Attack khi user không tồn tại
 const DUMMY_BCRYPT_HASH = '$2b$10$e8wz7902EwB6u5kCj81HDeP78F1G7N8tqgVn5vV.5N4Cq3wE2bH2S'
@@ -270,5 +288,200 @@ export const AuthService = {
       }
     }
     return true
+  },
+
+  /**
+   * 5. Quên mật khẩu: sinh mã 6 ký tự chữ + số ngẫu nhiên, lưu hash vào Redis (10 phút) và gửi email
+   */
+  forgotPassword: async (input: ForgotPasswordInput) => {
+    const email = input.email.trim().toLowerCase()
+    const user = await prisma.user.findUnique({ where: { email } })
+
+    if (user) {
+      const code = generateAlphanumericResetCode()
+      const payload = JSON.stringify({
+        codeHash: hashToken(code),
+        attempts: 0
+      })
+
+      if (redisClient.status === 'wait') {
+        await redisClient.connect()
+      }
+      await redisClient.set(resetKeyForEmail(email), payload, 'EX', RESET_CODE_TTL_SECONDS)
+
+      try {
+        await sendPasswordResetEmail(user.email, code)
+      } catch (err) {
+        console.error('[Auth Mailer] Gửi email đặt lại mật khẩu thất bại:', err instanceof Error ? err.message : err)
+        throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'Không thể gửi email xác nhận lúc này. Vui lòng thử lại sau.')
+      }
+    }
+
+    return {
+      message: 'Nếu email tồn tại trong hệ thống, mã xác nhận 6 ký tự đã được gửi tới email của bạn.',
+      expiresInSeconds: RESET_CODE_TTL_SECONDS
+    }
+  },
+
+  /**
+   * 6. Đặt lại mật khẩu bằng mã 6 ký tự gửi về email
+   */
+  resetPassword: async (input: ResetPasswordInput) => {
+    const email = input.email.trim().toLowerCase()
+    const key = resetKeyForEmail(email)
+
+    if (redisClient.status === 'wait') {
+      await redisClient.connect()
+    }
+
+    const raw = await redisClient.get(key)
+    if (!raw) {
+      throw new AppError(400, 'RESET_CODE_EXPIRED', 'Mã xác nhận đã hết hạn hoặc không tồn tại. Vui lòng yêu cầu mã mới.')
+    }
+
+    let state: { codeHash: string; attempts: number }
+    try {
+      state = JSON.parse(raw) as { codeHash: string; attempts: number }
+    } catch {
+      await redisClient.del(key)
+      throw new AppError(400, 'RESET_CODE_EXPIRED', 'Mã xác nhận không hợp lệ. Vui lòng yêu cầu mã mới.')
+    }
+
+    if (state.attempts >= RESET_CODE_MAX_ATTEMPTS) {
+      await redisClient.del(key)
+      throw new AppError(429, 'RESET_CODE_TOO_MANY_ATTEMPTS', 'Bạn đã nhập sai mã xác nhận quá số lần cho phép. Vui lòng yêu cầu mã mới.')
+    }
+
+    const incomingHash = Buffer.from(hashToken(input.code.trim().toUpperCase()), 'hex')
+    const storedHash = Buffer.from(state.codeHash, 'hex')
+    const isMatch =
+      incomingHash.length === storedHash.length &&
+      crypto.timingSafeEqual(incomingHash, storedHash)
+
+    if (!isMatch) {
+      const nextAttempts = state.attempts + 1
+      if (nextAttempts >= RESET_CODE_MAX_ATTEMPTS) {
+        await redisClient.del(key)
+        throw new AppError(429, 'RESET_CODE_TOO_MANY_ATTEMPTS', 'Bạn đã nhập sai mã xác nhận quá số lần cho phép. Vui lòng yêu cầu mã mới.')
+      }
+      const ttl = await redisClient.ttl(key)
+      await redisClient.set(
+        key,
+        JSON.stringify({ codeHash: state.codeHash, attempts: nextAttempts }),
+        'EX',
+        ttl > 0 ? ttl : RESET_CODE_TTL_SECONDS
+      )
+      throw new AppError(
+        400,
+        'RESET_CODE_INVALID',
+        `Mã xác nhận không chính xác. Bạn còn ${RESET_CODE_MAX_ATTEMPTS - nextAttempts} lần thử.`
+      )
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } })
+    if (!user) {
+      await redisClient.del(key)
+      throw new AppError(400, 'RESET_CODE_EXPIRED', 'Mã xác nhận đã hết hạn hoặc không tồn tại.')
+    }
+
+    const hashedPassword = await bcrypt.hash(input.newPassword, 10)
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { password: hashedPassword }
+      })
+      await tx.session.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() }
+      })
+    })
+
+    await redisClient.del(key)
+    return { message: 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập lại.' }
+  },
+
+  /**
+   * 7. Đổi mật khẩu ở trang Hồ sơ chỉ cần xác thực bằng mã PIN 6 số
+   */
+  changePasswordByPin: async (userId: string, input: ChangePasswordByPinInput) => {
+    const result = await prisma.$transaction(async (tx) => {
+      const userPins = await tx.$queryRaw<Array<{
+        id: string
+        userId: string
+        pinHash: string
+        failedAttempts: number
+        lockedUntil: Date | null
+      }>>`SELECT id, "userId", "pinHash", "failedAttempts", "lockedUntil" FROM "UserPin" WHERE "userId" = ${userId} FOR UPDATE`
+
+      const userPin = userPins[0]
+      if (!userPin) {
+        throw new AppError(404, 'PIN_NOT_SETUP', 'Bạn chưa thiết lập mã PIN giao dịch. Vui lòng cài đặt mã PIN trước.')
+      }
+
+      const now = new Date()
+      if (userPin.lockedUntil && userPin.lockedUntil > now) {
+        const remainingSeconds = Math.ceil((userPin.lockedUntil.getTime() - now.getTime()) / 1000)
+        throw new AppError(
+          423,
+          'PIN_LOCKED',
+          `Mã PIN đã bị khóa do nhập sai quá ${PIN_MAX_FAILED_ATTEMPTS} lần liên tiếp. Vui lòng thử lại sau ${Math.ceil(remainingSeconds / 60)} phút.`,
+          { lockedUntil: userPin.lockedUntil, remainingSeconds }
+        )
+      }
+
+      const isPinMatch = await bcrypt.compare(input.pin, userPin.pinHash)
+      if (!isPinMatch) {
+        const isLockExpired = userPin.lockedUntil && userPin.lockedUntil <= now
+        const currentAttempts = isLockExpired ? 0 : userPin.failedAttempts
+        const nextAttempts = currentAttempts + 1
+
+        if (nextAttempts >= PIN_MAX_FAILED_ATTEMPTS) {
+          const lockedUntil = new Date(now.getTime() + PIN_LOCKOUT_DURATION_MS)
+          await tx.userPin.update({
+            where: { userId },
+            data: { failedAttempts: nextAttempts, lockedUntil }
+          })
+          return {
+            error: new AppError(
+              423,
+              'PIN_LOCKED',
+              `Bạn đã nhập sai mã PIN ${PIN_MAX_FAILED_ATTEMPTS} lần liên tiếp. Tài khoản bị tạm khóa mã PIN 30 phút.`,
+              { lockedUntil, remainingSeconds: 30 * 60 }
+            )
+          }
+        }
+
+        await tx.userPin.update({
+          where: { userId },
+          data: { failedAttempts: nextAttempts, lockedUntil: null }
+        })
+        return {
+          error: new AppError(
+            400,
+            'INVALID_PIN',
+            `Mã PIN không chính xác. Bạn còn ${PIN_MAX_FAILED_ATTEMPTS - nextAttempts} lần thử.`,
+            { remainingAttempts: PIN_MAX_FAILED_ATTEMPTS - nextAttempts }
+          )
+        }
+      }
+
+      if (userPin.failedAttempts > 0 || userPin.lockedUntil !== null) {
+        await tx.userPin.update({
+          where: { userId },
+          data: { failedAttempts: 0, lockedUntil: null }
+        })
+      }
+
+      const hashedPassword = await bcrypt.hash(input.newPassword, 10)
+      await tx.user.update({
+        where: { id: userId },
+        data: { password: hashedPassword }
+      })
+
+      return { message: 'Đổi mật khẩu thành công' }
+    })
+
+    if ('error' in result && result.error) throw result.error
+    return result
   }
 }

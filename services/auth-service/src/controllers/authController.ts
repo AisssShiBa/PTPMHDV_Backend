@@ -1,7 +1,8 @@
 import { Request, Response } from 'express'
 import { AuthService } from '../services/authService'
 import { success } from '../utils/response'
-import { asyncHandler } from '../utils/errors'
+import { asyncHandler, AppError } from '../utils/errors'
+import type { RequestWithContext } from '../middlewares/authenticateServiceRequest'
 import { env } from '../config/env'
 
 const REFRESH_TOKEN_MAX_AGE = 14 * 24 * 60 * 60 * 1000 // 14 ngày
@@ -145,4 +146,32 @@ export const signOut = asyncHandler(async (req: Request, res: Response): Promise
   }
 
   return success(res, 200, null, 'Đăng xuất thành công')
+})
+
+/**
+ * 5. Quên mật khẩu: gửi mã xác nhận 6 ký tự (chữ + số) về email
+ */
+export const forgotPassword = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
+  const result = await AuthService.forgotPassword(req.body)
+  return success(res, 200, result, result.message)
+})
+
+/**
+ * 6. Đặt lại mật khẩu bằng mã xác nhận 6 ký tự từ email
+ */
+export const resetPassword = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
+  const result = await AuthService.resetPassword(req.body)
+  return success(res, 200, result, result.message)
+})
+
+/**
+ * 7. Đổi mật khẩu ở trang Hồ sơ bằng mã PIN 6 số
+ */
+export const changePassword = asyncHandler(async (req: RequestWithContext, res: Response): Promise<Response> => {
+  const userId = req.auth?.userId || (req.isInternalCall ? req.internalUserId : undefined)
+  if (!userId) {
+    throw new AppError(401, 'UNAUTHORIZED', 'Chưa đăng nhập hoặc không thể xác thực danh tính người dùng')
+  }
+  const result = await AuthService.changePasswordByPin(userId, req.body)
+  return success(res, 200, result, result.message)
 })

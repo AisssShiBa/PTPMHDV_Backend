@@ -423,6 +423,12 @@ services:
       - INTERNAL_KEY_FILE=/run/secrets/internal_key
       - CLIENT_URL=${CLIENT_URL:-http://localhost:5173}
       - REDIS_URL_FILE=/run/secrets/redis_url
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-465}
+      - SMTP_SECURE=${SMTP_SECURE:-true}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - SMTP_FROM=${SMTP_FROM:-}
     depends_on:
       broker-init:
         condition: service_completed_successfully

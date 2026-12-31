@@ -39,3 +39,46 @@ export const refreshSchema = z.object({
 })
 
 export type RefreshInput = z.infer<typeof refreshSchema>
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().email('Email không hợp lệ')
+})
+
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>
+
+export const resetPasswordSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email('Email không hợp lệ'),
+    code: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9]{6}$/, 'Mã xác nhận phải gồm đúng 6 ký tự chữ và số')
+      .transform((val) => val.toUpperCase()),
+    newPassword: z
+      .string()
+      .min(6, 'Mật khẩu mới phải có ít nhất 6 ký tự')
+      .max(128, 'Mật khẩu mới tối đa 128 ký tự'),
+    confirmNewPassword: z.string()
+  })
+  .refine((data) => data.newPassword === data.confirmNewPassword, {
+    message: 'Mật khẩu xác nhận không khớp',
+    path: ['confirmNewPassword']
+  })
+
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>
+
+export const changePasswordByPinSchema = z
+  .object({
+    pin: z.string().regex(/^\d{6}$/, 'Mã PIN giao dịch phải gồm đúng 6 chữ số'),
+    newPassword: z
+      .string()
+      .min(6, 'Mật khẩu mới phải có ít nhất 6 ký tự')
+      .max(128, 'Mật khẩu mới tối đa 128 ký tự'),
+    confirmNewPassword: z.string()
+  })
+  .refine((data) => data.newPassword === data.confirmNewPassword, {
+    message: 'Mật khẩu xác nhận không khớp',
+    path: ['confirmNewPassword']
+  })
+
+export type ChangePasswordByPinInput = z.infer<typeof changePasswordByPinSchema>

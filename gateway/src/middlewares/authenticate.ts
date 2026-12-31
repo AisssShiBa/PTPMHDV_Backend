@@ -31,6 +31,8 @@ const PUBLIC_ROUTES: PublicRoute[] = [
     { method: 'POST', path: '/api/auth/signin' },
     { method: 'POST', path: '/api/auth/refresh' },
     { method: 'POST', path: '/api/auth/signout' },
+    { method: 'POST', path: '/api/auth/forgot-password' },
+    { method: 'POST', path: '/api/auth/reset-password' },
     // Route khởi tạo và polling kiểm tra trạng thái QR Login (Web chưa đăng nhập)
     { method: 'POST', path: '/api/auth/qr-login/init' },
     { method: 'GET', path: /^\/api\/auth\/qr-login\/[a-zA-Z0-9_-]+\/status$/ },
