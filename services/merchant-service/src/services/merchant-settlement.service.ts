@@ -320,21 +320,49 @@ export async function withdrawMerchantInstant(params: {
     walletTransactionId = res.transactionId
   }
 
-  const created = await prisma.merchantSettlement.create({
-    data: {
-      id: settlementId,
-      merchantId: params.merchantId,
-      ownerId: params.ownerId,
-      mode,
-      grossAmount: amountStr,
-      feeAmount: '0',
-      netAmount: amountStr,
-      destination,
-      status: 'COMPLETED',
-      walletTransactionId,
-      referenceId,
-      note
-    }
+  const eventId = randomUUID()
+  const occurredAt = new Date().toISOString()
+
+  const created = await prisma.$transaction(async (tx) => {
+    const row = await tx.merchantSettlement.create({
+      data: {
+        id: settlementId,
+        merchantId: params.merchantId,
+        ownerId: params.ownerId,
+        mode,
+        grossAmount: amountStr,
+        feeAmount: '0',
+        netAmount: amountStr,
+        destination,
+        status: 'COMPLETED',
+        walletTransactionId,
+        referenceId,
+        note
+      }
+    })
+
+    await tx.merchantOutboxEvent.create({
+      data: {
+        id: eventId,
+        aggregateId: settlementId,
+        aggregateVersion: 1,
+        eventType: 'funding.cashout_completed',
+        payload: {
+          eventId,
+          eventType: 'funding.cashout_completed',
+          eventVersion: 1,
+          occurredAt,
+          data: {
+            cashOutId: settlementId,
+            userId: params.ownerId,
+            amount: amountStr,
+            ...(walletTransactionId ? { walletTransactionId } : {})
+          }
+        }
+      }
+    })
+
+    return row
   })
 
   const walletAfter = await getMerchantWalletBalance(params.merchantId, params.requestId)
