@@ -30,3 +30,8 @@ export const updateKycStatusSchema = z.object({ params: idParams, body: z.object
 export const updateKycTierSchema = z.object({ params: idParams, body: z.object({
   tier: z.union([z.literal(1), z.literal(2)]), reason: z.string().trim().min(1).max(500)
 }).strict() })
+export const requestTier2Schema = z.object({
+  body: z.object({
+    reason: z.string().trim().max(300).optional()
+  }).strict().optional()
+})
