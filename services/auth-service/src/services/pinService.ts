@@ -6,7 +6,7 @@ import { AppError } from '../utils/errors'
 import { SetupPinInput, VerifyPinInput, ChangePinInput, ResetPinByOtpInput } from '../validations/pinValidation'
 import { signTransactionToken } from '../utils/transactionToken'
 import { generateAlphanumericResetCode } from '../utils/resetCode'
-import { sendPasswordResetEmail } from '../utils/mailer'
+import { sendPinResetEmail } from '../utils/mailer'
 
 // Hằng số bảo mật cho mã PIN theo đặc tả Tuần 2
 const MAX_FAILED_ATTEMPTS = 5
@@ -271,7 +271,7 @@ export const PinService = {
     const code = generateAlphanumericResetCode()
     const codeHash = crypto.createHash('sha256').update(code.toUpperCase()).digest('hex')
     await redisClient.set(`pin_reset:${userId}`, codeHash, 'EX', 600)
-    await sendPasswordResetEmail(user.email, code)
+    await sendPinResetEmail(user.email, code)
 
     return {
       message: `Đã gửi mã OTP đặt lại mã PIN về email ${user.email}`

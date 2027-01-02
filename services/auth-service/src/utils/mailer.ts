@@ -130,30 +130,71 @@ async function sendViaSmtp(
   }
 }
 
-export async function sendPasswordResetEmail(to: string, code: string): Promise<{ delivered: boolean }> {
+async function sendOtpHtmlEmail(options: {
+  to: string
+  subject: string
+  title: string
+  descriptionHtml: string
+  code: string
+  logLabel: string
+}): Promise<{ delivered: boolean }> {
   const config = getSmtpConfig()
-  const subject = '[FinVault] Mã xác nhận đặt lại mật khẩu'
-  const body = [
-    'Xin chào,',
-    '',
-    `Mã xác nhận đặt lại mật khẩu FinVault của bạn là: ${code}`,
-    '',
-    'Mã có hiệu lực trong 10 phút và chỉ sử dụng được 1 lần.',
-    'Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.',
-    '',
-    'Trân trọng,',
-    'Đội ngũ FinVault'
-  ].join('\r\n')
+  const safeCode = escapeHtml(options.code)
+  const htmlBody = `<!doctype html>
+<html lang="vi">
+  <body style="margin:0;padding:24px;background-color:#f4f7f6;font-family:Arial,Helvetica,sans-serif;color:#111827;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e5e7eb;overflow:hidden;">
+      <tr>
+        <td style="padding:28px 32px;background:#065f46;color:#ffffff;">
+          <h1 style="margin:0;font-size:20px;line-height:1.3;">${escapeHtml(options.title)}</h1>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:28px 32px;font-size:15px;line-height:1.6;">
+          <p style="margin:0 0 16px;">Xin chào,</p>
+          <p style="margin:0 0 20px;">${options.descriptionHtml}</p>
+          <div style="margin:0 0 24px;padding:18px 24px;background-color:#ecfdf5;border:1px dashed #059669;border-radius:12px;text-align:center;">
+            <span style="font-family:monospace;font-size:30px;font-weight:700;letter-spacing:8px;color:#047857;">${safeCode}</span>
+          </div>
+          <p style="margin:0 0 12px;font-size:13px;color:#4b5563;">Mã xác nhận có hiệu lực trong <strong>10 phút</strong> và chỉ sử dụng được 1 lần.</p>
+          <p style="margin:0;font-size:13px;color:#6b7280;">Nếu bạn không thực hiện yêu cầu này, vui lòng bỏ qua email và bảo mật tài khoản của bạn.</p>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`
 
   if (!config) {
     if (process.env.NODE_ENV !== 'test') {
-      console.log(`[Auth Mailer] SMTP chưa cấu hình — Mã đặt lại mật khẩu cho ${to}: ${code}`)
+      console.log(`[Auth Mailer] SMTP chưa cấu hình — ${options.logLabel} cho ${options.to}: ${options.code}`)
     }
     return { delivered: false }
   }
 
-  await sendViaSmtp(config, to, subject, body)
+  await sendViaSmtp(config, options.to, options.subject, htmlBody, 'text/html')
   return { delivered: true }
+}
+
+export async function sendPasswordResetEmail(to: string, code: string): Promise<{ delivered: boolean }> {
+  return sendOtpHtmlEmail({
+    to,
+    subject: '[FinVault] Mã xác nhận đặt lại mật khẩu',
+    title: 'Đặt lại mật khẩu đăng nhập FinVault',
+    descriptionHtml: 'Bạn vừa yêu cầu đặt lại mật khẩu đăng nhập ví điện tử <strong>FinVault</strong>. Nhập mã xác nhận bên dưới để tiếp tục:',
+    code,
+    logLabel: 'Mã đặt lại mật khẩu'
+  })
+}
+
+export async function sendPinResetEmail(to: string, code: string): Promise<{ delivered: boolean }> {
+  return sendOtpHtmlEmail({
+    to,
+    subject: '[FinVault] Mã xác nhận đặt lại mã PIN',
+    title: 'Đặt lại mã PIN giao dịch FinVault',
+    descriptionHtml: 'Bạn vừa yêu cầu đặt lại <strong>mã PIN giao dịch 6 số</strong> trên ví điện tử <strong>FinVault</strong>. Nhập mã xác nhận bên dưới để đặt PIN mới:',
+    code,
+    logLabel: 'Mã đặt lại PIN'
+  })
 }
 
 function escapeHtml(input: string): string {
