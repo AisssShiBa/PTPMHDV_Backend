@@ -5,7 +5,7 @@ import { HttpError } from '../utils/errors'
 import { resolveProfileByIdOrAuthUserId, setKycStatus, userResponse } from '../services/user.service'
 import { kycBody } from '../validations/user.validation'
 import { submitDocuments, documentUrl, documentUrls } from '../services/kyc.service'
-import { updateKycTier } from '../services/kyc-tier.service'
+import { updateKycTier, requestTier2Upgrade } from '../services/kyc-tier.service'
 import { currentProfile, findRequestedProfile } from './profile.controller'
 
 // Runs before multer buffers a file.
@@ -30,6 +30,9 @@ export async function getMyKyc(req: RequestWithContext, res: Response) {
       kycStatus: profile.kycStatus,
       kycTier: profile.kycTier,
       hasKycDocument: Boolean(profile.kycObjectKey),
+      tier2RequestStatus: profile.tier2RequestStatus ?? null,
+      tier2RequestReason: profile.tier2RequestReason ?? null,
+      tier2RequestedAt: profile.tier2RequestedAt ?? null,
       ...(profile.kycStatus === 'REJECTED' && profile.kycRejectReason
         ? { kycRejectReason: profile.kycRejectReason }
         : {})
@@ -77,4 +80,9 @@ export async function changeKycTier(req: RequestWithContext, res: Response) {
   requireAdmin(req)
   const profile = await resolveProfileByIdOrAuthUserId(String(req.params.id))
   return res.json({ success: true, data: userResponse(await updateKycTier(profile.id, req.body.tier, true)) })
+}
+
+export async function requestTier2(req: RequestWithContext, res: Response) {
+  const profile = await requestTier2Upgrade(res.locals.profile.id, req.body?.reason)
+  return res.status(202).json({ success: true, message: 'Success', data: userResponse(profile) })
 }

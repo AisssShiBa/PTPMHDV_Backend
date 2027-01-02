@@ -18,6 +18,7 @@ router.post('/kyc/documents', kycController.authorizeMyKyc, documents, kycContro
 router.get('/me', profileController.getMe)
 router.get('/me/kyc', kycController.getMyKyc)
 router.post('/me/kyc', kycController.authorizeMyKyc, documents, kycController.submitKyc)
+router.post('/me/kyc/tier2-request', kycController.authorizeMyKyc, validate(schema.requestTier2Schema), kycController.requestTier2)
 router.get('/by-auth/:authUserId', validate(schema.byAuthSchema), profileController.getUserByAuthUserId)
 router.put('/by-auth/:authUserId', validate(schema.updateByAuthSchema), profileController.updateUser)
 router.post('/by-auth/:authUserId/kyc', validate(schema.byAuthSchema), kycController.authorizeKyc, documents, kycController.submitKyc)
