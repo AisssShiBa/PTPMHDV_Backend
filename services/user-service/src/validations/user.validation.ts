@@ -15,8 +15,15 @@ const kycStatusFilter = z.preprocess(
   value => typeof value === 'string' ? value.trim().toUpperCase() || undefined : value,
   z.enum(['NONE', 'PENDING', 'APPROVED', 'REJECTED']).optional()
 )
-const listUsersQuery = pageQuery.extend({ status: kycStatusFilter, kycStatus: kycStatusFilter })
-  .transform(({ status, kycStatus, ...query }) => ({ ...query, kycStatus: status ?? kycStatus }))
+const tier2RequestFilter = z.preprocess(
+  value => typeof value === 'string' ? value.trim().toUpperCase() || undefined : value,
+  z.enum(['PENDING', 'APPROVED', 'REJECTED']).optional()
+)
+const listUsersQuery = pageQuery.extend({
+  status: kycStatusFilter,
+  kycStatus: kycStatusFilter,
+  tier2RequestStatus: tier2RequestFilter
+}).transform(({ status, kycStatus, ...query }) => ({ ...query, kycStatus: status ?? kycStatus }))
 export type ListUsersQuery = z.infer<typeof listUsersQuery>
 export const listUsersSchema = z.object({ query: listUsersQuery })
 export const kycBody = z.object({ idNumber: z.string().trim().min(1).max(50) }).strict()

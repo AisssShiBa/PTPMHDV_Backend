@@ -39,9 +39,10 @@ export const AdminController = {
       const limit = parseInt(req.query.limit as string || '10', 10)
       const search = (req.query.search as string || '').trim()
       const status = req.query.status as any
+      const tier2RequestStatus = req.query.tier2RequestStatus as any
 
       const result = await KycService.getKycList(
-        { page, limit, search, status },
+        { page, limit, search, status, tier2RequestStatus },
         req.requestId || 'req-unknown'
       )
 
