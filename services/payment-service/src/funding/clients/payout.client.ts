@@ -33,11 +33,14 @@ export function resolvePayoutProvider(): 'payos' | 'mock' {
   return configured === 'payos' ? 'payos' : 'mock';
 }
 
-// Seam between the cash-out workflow and whatever actually talks to a bank.
-// Supports durable mock (default for tests/dev) and payOS Payout API when
-// PAYOUT_PROVIDER=payos. An unconfigured provider must fail closed *before*
-// any hold is placed rather than silently answering SUCCESS.
-export class PayoutClient {
+/* 
+Điểm kết nối trung gian (seam) giữ luồng xử lý tiền (cash-out) và thành phần thực sự
+giao tiếp với ngân hàng. Hỗ trơ mock có lưu bền vững vào DB (mặc định cho test/dev)
+và payOS Payout API khi PAYOUT_PROVIDER=payos. Một provider chưa được cấu hình phải 
+báo lỗi chặn ngay (fail closed) trước khi thực hiện giữ tiền (hold) trong ví, thay
+vì âm thầm trả về SUCCESS.
+*/
+ export class PayoutClient {
   constructor(
     private readonly mock: MockPayoutService = new MockPayoutService(),
     private readonly payos: PayosPayoutClient = new PayosPayoutClient(),
@@ -60,6 +63,7 @@ export class PayoutClient {
     }
   }
 
+  //Thực hiện điều phối rút/ chi tiền sang đúng nhà cung cấp.
   async payout(
     providerRef: string,
     amount: string,

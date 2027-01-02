@@ -51,11 +51,13 @@ export function payosTopupConfig() {
   return { clientId, apiKey, checksumKey, baseUrl, returnUrl, cancelUrl };
 }
 
+// Kiểm tra cấu hình PayOs
 export function isPayosTopupConfigured(): boolean {
   const cfg = payosTopupConfig();
   return Boolean(cfg.clientId && cfg.apiKey && cfg.checksumKey && cfg.returnUrl);
 }
 
+// Tạo chữ ký kỳ vọng cho object
 export function signPayosPaymentRequest(
   params: { amount: number; cancelUrl: string; description: string; orderCode: number; returnUrl: string },
   checksumKey: string,
@@ -77,6 +79,7 @@ function sortObjDataByKey(object: Record<string, unknown>): Record<string, unkno
   return ordered;
 }
 
+// Tạo chữ ký kỳ vọng cho object
 export function signPayosWebhookData(data: Record<string, unknown>, checksumKey: string): string {
   const sorted = sortObjDataByKey(data);
   const dataQueryStr = Object.keys(sorted)
@@ -97,6 +100,7 @@ export function signPayosWebhookData(data: Record<string, unknown>, checksumKey:
   return createHmac('sha256', checksumKey).update(dataQueryStr, 'utf8').digest('hex');
 }
 
+// Xác thực webhook PayOS gửi về
 export function verifyPayosWebhookSignature(payload: unknown, checksumKey: string): { ok: true; payload: PayosWebhookPayload } | { ok: false; reason: string } {
   if (!payload || typeof payload !== 'object') {
     return { ok: false, reason: 'missing body' };
@@ -126,12 +130,14 @@ export function appendQueryParam(baseUrl: string, key: string, value: string): s
 }
 
 export class PayosTopupClient {
+  // Kiểm tra cấu hình
   assertConfigured(): void {
     if (!isPayosTopupConfigured()) {
       throw new DomainException(503, 'TOPUP_PROVIDER_NOT_CONFIGURED', 'payOS top-up provider is not configured');
     }
   }
 
+  // Tạo link thanh toán VietQR trên PayOS (nạp tiền)
   async createPaymentLink(input: {
     orderCode: number;
     amount: number;
@@ -139,13 +145,16 @@ export class PayosTopupClient {
     topupId: string;
     expiredAtSeconds: number;
   }): Promise<PayosPaymentLinkResult> {
+    // 1. Gọi lấy config 
     this.assertConfigured();
     const cfg = payosTopupConfig();
 
+    // 2. Thêm topupId vào 
     const returnUrl = appendQueryParam(cfg.returnUrl, 'topupId', input.topupId);
     const cancelUrl = appendQueryParam(appendQueryParam(cfg.cancelUrl, 'topupId', input.topupId), 'cancelled', '1');
     const description = input.description.slice(0, 25);
 
+    // 3. Ký payload 
     const signature = signPayosPaymentRequest(
       {
         amount: input.amount,
@@ -157,6 +166,7 @@ export class PayosTopupClient {
       cfg.checksumKey,
     );
 
+    // 4. Gửi API cho PayOS
     const envelope = await this.request<PayosPaymentLinkResult>('POST', '/v2/payment-requests', {
       orderCode: input.orderCode,
       amount: input.amount,
@@ -167,6 +177,7 @@ export class PayosTopupClient {
       signature,
     });
 
+    // 5. Lỗi thì ném mã
     if (envelope.code !== '00' || !envelope.data?.checkoutUrl) {
       throw new DomainException(
         502,
@@ -178,6 +189,7 @@ export class PayosTopupClient {
     return envelope.data;
   }
 
+  // Truy vấn trạng thái giao dịch
   async getPaymentLinkInfo(orderCode: number): Promise<PayosPaymentInfo | null> {
     const cfg = payosTopupConfig();
     if (!cfg.clientId || !cfg.apiKey) return null;
@@ -191,6 +203,7 @@ export class PayosTopupClient {
     }
   }
 
+  // Hàm gọi HTTP 
   private async request<T>(method: 'GET' | 'POST', path: string, body?: Record<string, unknown>): Promise<PayosEnvelope<T>> {
     const cfg = payosTopupConfig();
     const controller = new AbortController();

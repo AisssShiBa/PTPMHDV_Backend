@@ -84,6 +84,7 @@ export class CashOutService {
     if (!amount.isInteger() || amount.isZero() || amount.isNegative()) {
       throw new DomainException(400, 'INVALID_AMOUNT', 'Amount must be a positive whole VND value');
     }
+    // bankBin và accountNumber  ghép thành chuỗi
     const destination =
       input.bankBin && input.accountNumber
         ? formatPayoutDestination(input.bankBin, input.accountNumber)
@@ -263,11 +264,14 @@ export class CashOutService {
     return 'continue';
   }
 
+  // Gọi ngân hàng/ cổng chi để giải ngân tiền (chuyển tiền từ tài khoản ngân hàng
+  // mình qua PayOS sang tài khoản ngân hàng người dùng)
   private async issuePayout(cashOut: CashOut, leaseToken: string): Promise<CashOut | 'continue' | null> {
     if (!cashOut.providerRef) {
       return this.finish(cashOut, leaseToken, 'FAILED', 'MISSING_PROVIDER_REF');
     }
     let outcome;
+    // Truyền sang PayoutClient thực hiện giải ngân.
     try {
       outcome = await this.payout.payout(
         cashOut.providerRef,
@@ -296,10 +300,15 @@ export class CashOutService {
     return null;
   }
 
-  // DO NOT make this terminal. Extending is best effort: a Wallet that already
-  // captured, released or expired the hold answers 409, and the provider may still
-  // settle SUCCESS, so the pass must continue and let capture() decide. Failing a
-  // cash-out on an extend error would fail orders that are still recoverable.
+  /* 
+  Không được biến lỗi này thành trạng thái kết thúc (terminal). Việc gia hạn
+  (extendHold) chỉ mang tính cố gắng tối đa (best effort): một Wallet đã capture
+  release hoặc hết hạn hold sẽ trẻ về lỗi 409, trong khi nhà cung cấp (ngân hàng/PayOS)
+  vẫn có thể xử lý thành công (SUCCESS), nên luồng chạy vẫn phải đi tiếp và để
+  capture() tự quyết định. Nếu đánh trượt đơn rút tiền chỉ vì lỗi gia hạn thì sẽ làm
+  hỏng cả những đơn vẫn còn khôi phục được
+  */
+ // Gia hạn thời gian giữ tiền, lỗi thì chỉ ghi log, không làm dừng hay hủy đơn rút tiền.
   private async protectHold(cashOut: CashOut): Promise<void> {
     try {
       await this.wallet.extendHold(

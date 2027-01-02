@@ -88,7 +88,7 @@ export class MerchantPaymentService {
       : undefined;
     const requestHash = buildRequestHash(canonicalAmount, dto.qrToken, cleanNote, normalizedVoucherCode);
 
-    // 1. Check idempotency replay FIRST before calling merchant-service so completed retries survive merchant outages.
+    // 1. Kiểm tra idempotency replay TRƯỚC khi gọi merchant-service để các lần retry đơn đã hoàn tất vẫn hoạt động ngay cả khi merchant-service gặp sự cố.
     const existingBeforeResolve = await prisma.payment.findUnique({
       where: {
         userId_idempotencyKey: {
@@ -123,7 +123,7 @@ export class MerchantPaymentService {
       );
     }
 
-    // 2. Resolve & verify signed QR via merchant-service (never trust client-supplied merchantId).
+    // 2. Giải mã và xác thực chữ ký QR thông qua merchant-service (không bao giờ tin merchantId do client tự gửi lên).
     const resolved = await this.merchantClient.resolveQr(dto.qrToken);
     if (!resolved.active) {
       throw new DomainException(409, 'MERCHANT_NOT_ACTIVE', 'Cửa hàng hiện không hoạt động hoặc chưa được phê duyệt.');
@@ -250,8 +250,8 @@ export class MerchantPaymentService {
       throw err;
     }
 
-    // 3. Create hold on buyer wallet targeting MERCHANT wallet (userId = merchantId, ownerType = 'MERCHANT').
-    // Skip wallet hold when voucher reduces finalAmount to 0 VND.
+    // 3. Tạo lệnh giữ tiền (hold) trên ví người mua trỏ tới ví MERCHANT (userId = merchantId, ownerType = 'MERCHANT').
+    // Bỏ qua bước hold ví nếu voucher giảm giá khiến finalAmount về 0 VND.
     if (payment.holdId && BigInt(holdAmountStr) > 0n) {
       try {
         await this.walletClient.createHold(

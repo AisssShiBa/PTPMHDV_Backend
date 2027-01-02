@@ -33,7 +33,7 @@ router.get('/transactions/lookup', requireInternalOrAdmin, walletController.look
 router.get('/me/ledger', walletController.getMeLedger);
 router.get('/me', walletController.getMe);
 
-// Internal promo subsidy settlement/refund routes (must precede /:userId/*)
+// Các route nội bộ để quyết toán / hoàn tiền trợ giá promo (bắt buộc phải đặt trước /:userId/*)
 router.post('/system/promo-settle', requireInternalOrAdmin, validate(schemas.promoSettleSchema), walletController.promoSettle);
 router.post('/system/promo-refund', requireInternalOrAdmin, validate(schemas.promoRefundSchema), walletController.promoRefund);
 

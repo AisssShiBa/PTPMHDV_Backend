@@ -23,6 +23,7 @@ router.post(
   voucherController.preview
 );
 
+// Nhận voucher 
 router.post(
   '/:code/claim',
   requireGateway,

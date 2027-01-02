@@ -14,6 +14,7 @@ router.use(requireGateway);
 router.use(requireRole('ADMIN'));
 router.use(attachRequestId);
 
+// Các router cho admin  POST /, GET /, PATCH /:id/status
 router.post('/', validate(schemas.createAdminVoucherSchema), adminVoucherController.createVoucher);
 router.get('/', validate(schemas.listAdminVouchersSchema), adminVoucherController.listVouchers);
 router.patch(
