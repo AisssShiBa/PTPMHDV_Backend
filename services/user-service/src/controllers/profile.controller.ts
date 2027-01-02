@@ -31,10 +31,11 @@ export async function createUser(req: RequestWithContext, res: Response) {
 
 export async function getUsers(req: RequestWithContext, res: Response) {
   requireAdmin(req)
-  const { page, limit, search, kycStatus } = req.query as unknown as ListUsersQuery
+  const { page, limit, search, kycStatus, tier2RequestStatus } = req.query as unknown as ListUsersQuery
   const where = {
     deletedAt: null,
     ...(kycStatus ? { kycStatus } : {}),
+    ...(tier2RequestStatus ? { tier2RequestStatus } : {}),
     ...(search
       ? {
           OR: [

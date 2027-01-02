@@ -22,6 +22,7 @@ export type KycListParams = {
   limit?: number
   search?: string
   status?: 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED'
+  tier2RequestStatus?: 'PENDING' | 'APPROVED' | 'REJECTED'
 }
 
 /**
@@ -41,6 +42,7 @@ export const KycService = {
     url.searchParams.set('limit', String(limit))
     if (search) url.searchParams.set('search', search)
     if (params.status) url.searchParams.set('status', params.status)
+    if (params.tier2RequestStatus) url.searchParams.set('tier2RequestStatus', params.tier2RequestStatus)
 
     const res = await fetch(url.toString(), {
       method: 'GET',
