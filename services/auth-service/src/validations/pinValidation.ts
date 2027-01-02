@@ -83,3 +83,27 @@ export const changePinSchema = z
   })
 
 export type ChangePinInput = z.infer<typeof changePinSchema>
+
+/**
+ * 4. Schema đặt lại mã PIN bằng OTP email (Reset PIN)
+ */
+export const resetPinByOtpSchema = z
+  .object({
+    otp: z
+      .string({ message: 'Mã OTP là bắt buộc' })
+      .trim()
+      .min(4, 'Mã OTP không hợp lệ')
+      .max(12, 'Mã OTP không hợp lệ'),
+    newPin: z
+      .string({ message: 'Mã PIN mới là bắt buộc' })
+      .regex(PIN_REGEX, 'Mã PIN mới phải bao gồm đúng 6 chữ số (0-9)'),
+    confirmNewPin: z
+      .string({ message: 'Xác nhận mã PIN mới là bắt buộc' })
+      .regex(PIN_REGEX, 'Xác nhận mã PIN mới phải bao gồm đúng 6 chữ số (0-9)')
+  })
+  .refine((data) => data.newPin === data.confirmNewPin, {
+    message: 'Xác nhận mã PIN mới không trùng khớp',
+    path: ['confirmNewPin']
+  })
+
+export type ResetPinByOtpInput = z.infer<typeof resetPinByOtpSchema>

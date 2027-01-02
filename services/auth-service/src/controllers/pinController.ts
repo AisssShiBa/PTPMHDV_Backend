@@ -65,3 +65,23 @@ export const getPinStatus = asyncHandler(async (req: Request, res: Response): Pr
   const result = await PinService.getPinStatus(userId)
   return success(res, 200, result, 'Lấy trạng thái mã PIN thành công')
 })
+
+/**
+ * 5. Quên mã PIN: gửi OTP về email
+ * POST /api/auth-txn/pin/forgot
+ */
+export const forgotPin = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
+  const userId = getAuthenticatedUserId(req)
+  const result = await PinService.forgotPin(userId)
+  return success(res, 200, result, result.message)
+})
+
+/**
+ * 6. Đặt lại mã PIN bằng OTP email
+ * POST /api/auth-txn/pin/reset
+ */
+export const resetPin = asyncHandler(async (req: Request, res: Response): Promise<Response> => {
+  const userId = getAuthenticatedUserId(req)
+  const result = await PinService.resetPinByOtp(userId, req.body)
+  return success(res, 200, result, result.message)
+})

@@ -1,8 +1,12 @@
+import crypto from 'crypto'
 import bcrypt from 'bcrypt'
 import { prisma } from '../config/prisma'
+import { redisClient } from '../config/redis'
 import { AppError } from '../utils/errors'
-import { SetupPinInput, VerifyPinInput, ChangePinInput } from '../validations/pinValidation'
+import { SetupPinInput, VerifyPinInput, ChangePinInput, ResetPinByOtpInput } from '../validations/pinValidation'
 import { signTransactionToken } from '../utils/transactionToken'
+import { generateAlphanumericResetCode } from '../utils/resetCode'
+import { sendPasswordResetEmail } from '../utils/mailer'
 
 // Hằng số bảo mật cho mã PIN theo đặc tả Tuần 2
 const MAX_FAILED_ATTEMPTS = 5
@@ -248,6 +252,67 @@ export const PinService = {
       hasPin: true,
       isLocked,
       remainingLockSeconds
+    }
+  },
+
+  /**
+   * 5. Quên mã PIN: gửi mã OTP 6 ký tự về email tài khoản
+   */
+  forgotPin: async (userId: string) => {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true }
+    })
+
+    if (!user || !user.email) {
+      throw new AppError(404, 'USER_NOT_FOUND', 'Không tìm thấy email của tài khoản để gửi OTP')
+    }
+
+    const code = generateAlphanumericResetCode()
+    const codeHash = crypto.createHash('sha256').update(code.toUpperCase()).digest('hex')
+    await redisClient.set(`pin_reset:${userId}`, codeHash, 'EX', 600)
+    await sendPasswordResetEmail(user.email, code)
+
+    return {
+      message: `Đã gửi mã OTP đặt lại mã PIN về email ${user.email}`
+    }
+  },
+
+  /**
+   * 6. Đặt lại mã PIN mới bằng mã OTP đã gửi về email
+   */
+  resetPinByOtp: async (userId: string, input: ResetPinByOtpInput) => {
+    const key = `pin_reset:${userId}`
+    const storedHash = await redisClient.get(key)
+    if (!storedHash) {
+      throw new AppError(400, 'OTP_EXPIRED', 'Mã OTP đã hết hạn hoặc chưa được yêu cầu')
+    }
+
+    const inputHash = crypto.createHash('sha256').update(input.otp.trim().toUpperCase()).digest('hex')
+    if (inputHash !== storedHash) {
+      throw new AppError(400, 'INVALID_OTP', 'Mã OTP không chính xác')
+    }
+
+    const pinHash = await bcrypt.hash(input.newPin, BCRYPT_SALT_ROUNDS)
+    await prisma.userPin.upsert({
+      where: { userId },
+      update: {
+        pinHash,
+        failedAttempts: 0,
+        lockedUntil: null
+      },
+      create: {
+        userId,
+        pinHash,
+        failedAttempts: 0,
+        lockedUntil: null
+      }
+    })
+
+    await redisClient.del(key)
+
+    return {
+      message: 'Đặt lại mã PIN giao dịch thành công'
     }
   }
 }
