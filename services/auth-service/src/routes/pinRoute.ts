@@ -3,7 +3,9 @@ import {
   setupPin,
   verifyPin,
   changePin,
-  getPinStatus
+  getPinStatus,
+  forgotPin,
+  resetPin
 } from '../controllers/pinController'
 import { authenticateServiceRequest } from '../middlewares/authenticateServiceRequest'
 import { validateRequest } from '../middlewares/validateRequest'
@@ -11,7 +13,8 @@ import { rateLimiter } from '../middlewares/rateLimiter'
 import {
   setupPinSchema,
   verifyPinSchema,
-  changePinSchema
+  changePinSchema,
+  resetPinByOtpSchema
 } from '../validations/pinValidation'
 
 const router = express.Router()
@@ -62,5 +65,17 @@ router.post(
  * GET /status (hoặc /api/auth-txn/pin/status)
  */
 router.get('/status', getPinStatus)
+
+/**
+ * 5. Quên mã PIN: gửi OTP về email
+ * POST /forgot (hoặc /api/auth-txn/pin/forgot)
+ */
+router.post('/forgot', rateLimiter(15 * 60 * 1000, 5), forgotPin)
+
+/**
+ * 6. Đặt lại mã PIN bằng OTP
+ * POST /reset (hoặc /api/auth-txn/pin/reset)
+ */
+router.post('/reset', rateLimiter(15 * 60 * 1000, 10), validateRequest(resetPinByOtpSchema), resetPin)
 
 export default router
