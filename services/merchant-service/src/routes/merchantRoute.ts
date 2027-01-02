@@ -1,5 +1,8 @@
 import { Router, type NextFunction, type Response } from 'express'
-import * as controller from '../controllers/merchantController'
+import * as merchantController from '../controllers/merchant.controller'
+import * as outletController from '../controllers/outlet.controller'
+import * as qrController from '../controllers/qr.controller'
+import * as settlementController from '../controllers/settlement.controller'
 import * as schema from '../validations/merchant.validation'
 import { idSchema } from '../validations/common'
 import { validate } from '../middlewares/validate'
@@ -27,20 +30,20 @@ function qrResolveRateLimit(req: RequestWithContext, _res: Response, next: NextF
 }
 
 const router = Router()
-router.post('/register', validate(schema.registerMerchantSchema), controller.registerMerchant)
-router.get('/', validate(schema.listMerchantsSchema), controller.getMerchants)
-router.get('/me', controller.getMyMerchant)
-router.post('/qr/verify', qrResolveRateLimit, validate(schema.verifyOutletQrSchema), controller.verifyMerchantOutletQr)
-router.post('/qr/resolve', qrResolveRateLimit, validate(schema.resolveOutletQrSchema), controller.resolveMerchantOutletQr)
+router.post('/register', validate(schema.registerMerchantSchema), merchantController.registerMerchant)
+router.get('/', validate(schema.listMerchantsSchema), merchantController.getMerchants)
+router.get('/me', merchantController.getMyMerchant)
+router.post('/qr/verify', qrResolveRateLimit, validate(schema.verifyOutletQrSchema), qrController.verifyMerchantOutletQr)
+router.post('/qr/resolve', qrResolveRateLimit, validate(schema.resolveOutletQrSchema), qrController.resolveMerchantOutletQr)
 // Nested resources are declared before the bare /:id handlers.
-router.post('/:id/outlets', validate(schema.createOutletSchema), controller.createMerchantOutlet)
-router.get('/:id/outlets', validate(schema.listOutletsSchema), controller.getMerchantOutlets)
-router.get('/:id/outlets/:outletId/qr', validate(schema.getOutletQrSchema), controller.getMerchantOutletQr)
-router.get('/:id/settlements', validate(idSchema), controller.getMerchantSettlements)
-router.post('/:id/settlements/withdraw', validate(schema.withdrawMerchantSchema), controller.withdrawMerchantFunds)
-router.get('/:id/wallet', validate(idSchema), controller.getMerchantWallet)
-router.get('/:id/active', validate(idSchema), controller.checkMerchantActive)
-router.get('/:id', validate(idSchema), controller.getMerchantById)
-router.put('/:id', validate(schema.updateMerchantSchema), controller.updateMerchant)
-router.patch('/:id/status', validate(schema.updateMerchantStatusSchema), controller.updateMerchantStatus)
+router.post('/:id/outlets', validate(schema.createOutletSchema), outletController.createMerchantOutlet)
+router.get('/:id/outlets', validate(schema.listOutletsSchema), outletController.getMerchantOutlets)
+router.get('/:id/outlets/:outletId/qr', validate(schema.getOutletQrSchema), qrController.getMerchantOutletQr)
+router.get('/:id/settlements', validate(idSchema), settlementController.getMerchantSettlements)
+router.post('/:id/settlements/withdraw', validate(schema.withdrawMerchantSchema), settlementController.withdrawMerchantFunds)
+router.get('/:id/wallet', validate(idSchema), merchantController.getMerchantWallet)
+router.get('/:id/active', validate(idSchema), merchantController.checkMerchantActive)
+router.get('/:id', validate(idSchema), merchantController.getMerchantById)
+router.put('/:id', validate(schema.updateMerchantSchema), merchantController.updateMerchant)
+router.patch('/:id/status', validate(schema.updateMerchantStatusSchema), merchantController.updateMerchantStatus)
 export default router
