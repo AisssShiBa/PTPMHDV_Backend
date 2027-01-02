@@ -4,11 +4,13 @@ import { VoucherStatus } from '../utils/enums';
 
 const voucherService = new VoucherService();
 
+// Tạo voucher
 export const createVoucher = async (req: Request, res: Response) => {
   const data = await voucherService.createAdminVoucher(req.body);
   res.status(201).json({ success: true, data });
 };
 
+// Lấy danh sách voucher cho admin
 export const listVouchers = async (req: Request, res: Response) => {
   const { status, search } = req.query as {
     status?: VoucherStatus;
@@ -18,6 +20,7 @@ export const listVouchers = async (req: Request, res: Response) => {
   res.json({ success: true, data });
 };
 
+// Cập nhật trạng thái voucher
 export const updateVoucherStatus = async (req: Request, res: Response) => {
   const id = String(req.params.id);
   const { status } = req.body as { status: VoucherStatus };

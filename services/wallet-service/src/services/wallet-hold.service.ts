@@ -210,6 +210,7 @@ export class WalletHoldService {
       }
 
       let promoWalletId: number | null = null;
+      // Nếu có giảm giá thì khóa thêm ví PROMO
       if (subsidy.gt(0) || candidate.subsidyAmount.gt(0)) {
         const promoWallet = await tx.wallet.findUnique({ where: { systemCode: SystemWalletCode.PROMO } });
         if (!promoWallet) {
@@ -642,6 +643,7 @@ export class WalletHoldService {
       // 4. Khóa các ví theo thứ tự nhất quán để tránh deadlock
       const ids = [source.id, destWalletId];
       let promoWalletId: number | null = null;
+      // Có trợ giá thì khóa thêm ví PROMO
       if (candidate.subsidyAmount.gt(0)) {
         const promoWallet = await tx.wallet.findUnique({ where: { systemCode: SystemWalletCode.PROMO } });
         if (!promoWallet) {
@@ -830,14 +832,17 @@ export class WalletHoldService {
     destinationOwnerType?: 'MERCHANT' | 'SYSTEM';
     note?: string;
   }) {
+    // 1. Chuẩn hóa số tiền & mở Transaction
     const amount = money(input.amount);
 
     const result = await prisma.$transaction(async (tx) => {
+      // 2. Tìm ví hệ thống
       const promoWallet = await tx.wallet.findUnique({ where: { systemCode: SystemWalletCode.PROMO } });
       if (!promoWallet) {
         throw new DomainException(HttpStatus.INTERNAL_SERVER_ERROR, 'SYSTEM_WALLET_NOT_FOUND', 'System wallet PROMO missing');
       }
 
+      // 3. Xác định nguồn bị thu hồi tiền
       let sourceWalletId: number;
       if (input.destinationUserId && input.destinationOwnerType === 'MERCHANT') {
         const merchantWallet = await tx.wallet.findFirst({
@@ -859,10 +864,12 @@ export class WalletHoldService {
         sourceWalletId = settlementWallet.id;
       }
 
+      // 4. Khóa cả 2 ví để chống race condition & deadlock
       const wallets = await this.ledgerService.lockAndFetchWalletsTx(tx, [sourceWalletId, promoWallet.id]);
       const lockedSource = wallets[sourceWalletId];
       const lockedPromo = wallets[promoWallet.id];
 
+      // 5. Đối chiếu bút toán chi PROMO gốc.
       const originalEntry = await tx.ledgerEntry.findUnique({
         where: { walletId_referenceId: { walletId: lockedPromo.id, referenceId: input.originalReferenceId } },
       });
@@ -870,6 +877,7 @@ export class WalletHoldService {
         throw new DomainException(HttpStatus.NOT_FOUND, 'CAPTURE_NOT_FOUND', 'Original promo subsidy capture not found');
       }
 
+      // 6. Chuyển tiền hoàn về ví PROMO
       return await this.ledgerService.moveMoneyTxInternal(tx, {
         fromWallet: lockedSource,
         toWallet: lockedPromo,
@@ -880,6 +888,7 @@ export class WalletHoldService {
       });
     }, { maxWait: 15000, timeout: 25000 });
 
+    // 7. Đẩy sự kiện Outbox sau khi commit.
     void drainOutbox().catch(error => {
       console.error('[Wallet Outbox] Post-commit drain failed', error instanceof Error ? error.message : 'unknown error');
     });

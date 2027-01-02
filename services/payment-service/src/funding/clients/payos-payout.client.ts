@@ -27,6 +27,7 @@ interface PayosEnvelope<T> {
   data?: T;
 }
 
+// Kiểm tra thông số bắt buộc
 export function payosPayoutConfig() {
   const clientId = process.env.PAYOS_PAYOUT_CLIENT_ID?.trim() || '';
   const apiKey = process.env.PAYOS_PAYOUT_API_KEY?.trim() || '';
@@ -54,6 +55,7 @@ function deepSortObject(value: unknown): unknown {
   return value;
 }
 
+// Tạo chữ ký qua header
 export function signPayosPayoutBody(body: Record<string, unknown>, checksumKey: string): string {
   const sorted = deepSortObject(body) as Record<string, unknown>;
   const queryString = Object.keys(sorted)
@@ -75,10 +77,12 @@ export function signPayosPayoutBody(body: Record<string, unknown>, checksumKey: 
   return createHmac('sha256', checksumKey).update(queryString, 'utf8').digest('hex');
 }
 
+// Đọc trạng thái từ transaction[0].state của PayOS và quy đổi về PayOutcome nội bộ.
 export function mapPayosPayoutRecordToOutcome(record: PayosPayoutRecord): PayoutOutcome {
   const tx = record.transactions?.[0];
   const state = (tx?.state || record.approvalState || '').toUpperCase();
 
+  // SUCCEEDED / COMPLETE -> SUCCESS
   if (state === 'SUCCEEDED' || state === 'COMPLETED') {
     return {
       outcome: 'SUCCESS',
@@ -87,6 +91,7 @@ export function mapPayosPayoutRecordToOutcome(record: PayosPayoutRecord): Payout
     };
   }
 
+  // FAILED / REJECTED / CANCELLED -> FAILED
   if (state === 'FAILED' || state === 'REJECTED' || state === 'CANCELLED') {
     return {
       outcome: 'FAILED',
@@ -95,18 +100,22 @@ export function mapPayosPayoutRecordToOutcome(record: PayosPayoutRecord): Payout
     };
   }
 
+  // Các trạng thái khác sẽ là PENDING
   return { outcome: 'PENDING' };
 }
 
 export class PayosPayoutClient {
+  // Kiểm tra cấu hình
   assertConfigured(): void {
     if (!isPayosPayoutConfigured()) {
       throw new DomainException(503, 'PAYOUT_PROVIDER_NOT_CONFIGURED', 'payOS payout provider is not configured');
     }
   }
 
+  // Thao tác rút tiền.
   async payout(providerRef: string, amount: string, destination?: PayoutDestination | null): Promise<PayoutOutcome> {
     this.assertConfigured();
+    // 1. Kiểm tra cấu hình.
     if (!destination?.bankBin || !destination?.accountNumber) {
       throw new DomainException(
         400,
@@ -121,6 +130,7 @@ export class PayosPayoutClient {
     }
 
     const cfg = payosPayoutConfig();
+    //2. Tạo payload
     const body = {
       referenceId: providerRef,
       amount: numericAmount,
@@ -128,8 +138,10 @@ export class PayosPayoutClient {
       toBin: destination.bankBin,
       toAccountNumber: destination.accountNumber,
     };
+    //3. Ký payload
     const signature = signPayosPayoutBody(body, cfg.checksumKey);
 
+    //4. Nhận kết quả và sử lý
     const response = await this.request<PayosPayoutRecord>('POST', '/v1/payouts', {
       body,
       extraHeaders: {
@@ -142,9 +154,11 @@ export class PayosPayoutClient {
       return mapPayosPayoutRecordToOutcome(response.data);
     }
 
-    // Non-00 business refusal before money moved is treated as FAILED only when
-    // payOS explicitly rejects input/balance; ambiguous transport/5xx throws so
-    // CashOutService moves to PAYOUT_PENDING and reconciles via query().
+    // Các lỗi từ chối nghiệp vụ khác mã 00 trươc khi tiền được chuyển đi
+    // chỉ được xem là FAILED khi payOS từ chối rõ ràng về dữ liệu đầu vào 
+    // số dư; còn các lỗi đường truyền không rõ ràng /HTTP 5xx sẽ nếm ra \
+    // ngoại lệ (throw) để CashOutService chuyển giao dịch sang PAYOUT_PENDING
+    // và đối soát lại thông qua hàm query().
     if (response.code && response.code !== '00') {
       return {
         outcome: 'FAILED',
@@ -156,6 +170,7 @@ export class PayosPayoutClient {
     return { outcome: 'PENDING' };
   }
 
+  // Dùng để truy vấn/ đối soát trạng thái thực tês của một lệnh rút tiền đã gửi sang PayOS theo mã
   async query(providerRef: string): Promise<PayoutOutcome | null> {
     this.assertConfigured();
     const qs = new URLSearchParams({ referenceId: providerRef, limit: '5' }).toString();

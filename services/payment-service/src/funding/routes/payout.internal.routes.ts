@@ -26,6 +26,7 @@ const queryPayoutSchema = z.object({
 router.use(requireInternalAuth);
 router.use(attachRequestId);
 
+// POST ./internal/payouts: thực hiện lệnh chi tiền ra tài khoản ngân hàng
 router.post('/', validate(executePayoutSchema), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { referenceId, amount, bankBin, accountNumber } = req.body as {
@@ -48,6 +49,8 @@ router.post('/', validate(executePayoutSchema), async (req: Request, res: Respon
   }
 });
 
+// GET /internal/payouts/:referenceId: để truy vấn/ đối soát trạng thái hiện
+// tại của một lệnh chi tiền đã gửi.
 router.get('/:referenceId', validate(queryPayoutSchema), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const outcome = await payoutClient.query(String(req.params.referenceId));

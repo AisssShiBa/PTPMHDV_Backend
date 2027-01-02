@@ -277,6 +277,7 @@ export const capture = async (req: Request, res: Response) => {
   });
 };
 
+// Quyết toán (chuyển tiền) cho các đơn hàng được voucher giảm giá 100%
 export const promoSettle = async (req: Request, res: Response) => {
   const result = await walletHoldService.settlePromoOnly(req.body);
   res.json({
@@ -290,6 +291,7 @@ export const promoSettle = async (req: Request, res: Response) => {
   });
 };
 
+// Hoàn tiền cho các đơn hàng được voucher giảm 100%
 export const promoRefund = async (req: Request, res: Response) => {
   const result = await walletHoldService.refundPromoOnly(req.body);
   res.json({

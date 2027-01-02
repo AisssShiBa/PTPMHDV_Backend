@@ -347,10 +347,11 @@ export class LedgerService {
   }
 
   /**
-   * Double-entry 3-leg movement for voucher-subsidized payments:
-   * - DEBIT USER (userAmount, consuming heldBalance when consumeHeldFrom is true)
-   * - DEBIT SYSTEM/PROMO (subsidyAmount)
-   * - CREDIT DEST (userAmount + subsidyAmount)
+   * Bút toán kép 3 chân (3-leg) dành cho các giao dịch thanh toán có voucher trợ giá:
+   * - Ghi Nợ (DEBIT) ví USER: trừ userAmount (đồng thời tiêu thụ heldBalance - phần tiền
+   * đang giữ tạm - khi consumeHeldFrom = true).
+   * - Ghi Nợ (DEBIT) ví hệ thống PROMO: trừ subsidyAmount (phần tiền sàn bù giá cho voucher).
+   * - Ghi có (CREDIT) ví ĐÍCH (DEST): cộng đủ userAmount _ subsidyAmount.
    */
   async moveMoneyWithSubsidyTxInternal(tx: Prisma.TransactionClient, input: {
     fromWallet: Wallet;
@@ -363,6 +364,7 @@ export class LedgerService {
     consumeHeldFrom?: boolean;
     note?: string;
   }) {
+    // 1. Tính tổng số tiền hòa & kiểm tra Idempotency Replay
     const { fromWallet, promoWallet, toWallet, userAmount, subsidyAmount } = input;
     const totalAmount = userAmount.add(subsidyAmount);
 
@@ -402,6 +404,7 @@ export class LedgerService {
       };
     }
 
+    // 2. Kiểm tra trạng thái ví, tiền tệ, ngân sách
     assertWalletActive(fromWallet, false);
     assertWalletActive(promoWallet, false);
     assertWalletActive(toWallet, false);
@@ -414,6 +417,9 @@ export class LedgerService {
       throw new DomainException(422, "PROMO_BUDGET_EXCEEDED", "Promo wallet does not have enough budget");
     }
 
+    // 3. Kiểm tra & trừ heldBalance (nếu thanh toán từ lệnh Hold)
+    // Kiểm tra cả số tiền đang hold, vì nếu balance 100 mà held 0 -> 80, nếu chỉ trừ balance 
+    // thì held vẫn kẹt số dư người dùng 20 - 80 = - 60
     if (input.consumeHeldFrom) {
       if (fromWallet.heldBalance.lt(userAmount)) {
         throw conflict("HOLD_BALANCE_INCONSISTENT", "Hold amount exceeds held balance");
@@ -426,6 +432,7 @@ export class LedgerService {
       throw insufficientBalance();
     }
 
+    // 4. Cập nhật số dư của cả 3 ví.
     const updatedSource = await tx.wallet.update({
       where: { id: fromWallet.id },
       data: { balance: { decrement: userAmount } }
@@ -441,6 +448,7 @@ export class LedgerService {
       data: { balance: { increment: totalAmount } }
     });
 
+    // 5. Ghi 3 dòng bút toán vào LedgerEntry.
     const transactionId = randomUUID();
 
     await tx.ledgerEntry.create({
@@ -482,6 +490,7 @@ export class LedgerService {
       }
     });
 
+    // 6. Ghi Outbox Events thông báo biến động số dư.
     if (fromWallet.ownerType === OwnerType.USER && fromWallet.userId) {
       await tx.walletOutboxEvent.create({
         data: {
@@ -518,6 +527,7 @@ export class LedgerService {
       });
     }
 
+    // 7. Trả kết quả
     return {
       sourceWallet: updatedSource,
       promoWallet: updatedPromo,
@@ -528,10 +538,10 @@ export class LedgerService {
   }
 
   /**
-   * Double-entry 3-leg reversal for subsidized payments:
-   * - DEBIT DEST (userAmount + subsidyAmount)
-   * - CREDIT USER (userAmount)
-   * - CREDIT SYSTEM/PROMO (subsidyAmount)
+   * Bút toán kép 3 chân đảo chiều (hoàn tiền) cho các giao dịch có trợ giá:
+   * - Ghi Nợ (DEBIT) ví ĐÍCH (DEST): trừ lại userAmount + subsidyAmount.
+   * - Ghi Có (CREDIT) ví USER: hoàn trả userAmount (đúng phần user đã trả).
+   * - Ghi Có (CREDIT) ví hệ thống PROMO: hoàn trả subsidyAmount (đúng phần quỹ khuyến mãi đã bù)."
    */
   async reverseMoneyWithSubsidyTxInternal(tx: Prisma.TransactionClient, input: {
     fromWallet: Wallet;
@@ -542,6 +552,7 @@ export class LedgerService {
     referenceId: string;
     note?: string;
   }) {
+    // 1. Tính tổng tiền hoàn & kiểm tra Idempotency Replay
     const { fromWallet, toWallet, promoWallet, userAmount, subsidyAmount } = input;
     const totalAmount = userAmount.add(subsidyAmount);
 
@@ -573,10 +584,12 @@ export class LedgerService {
       };
     }
 
+    //2. Kiểm tra trạng thái hoạt động & loại tiền tệ của 3 ví.
     assertWalletActive(fromWallet, false);
     assertWalletActive(toWallet, false);
     assertWalletActive(promoWallet, false);
 
+    //3. Cập nhật số dư của 3 ví.
     if (fromWallet.currency !== toWallet.currency || promoWallet.currency !== toWallet.currency) {
       throw conflict("CURRENCY_MISMATCH", "Wallet currencies must match");
     }
@@ -596,6 +609,7 @@ export class LedgerService {
       data: { balance: { increment: subsidyAmount } }
     });
 
+    // 4. Ghi 3 dòng bút toán vào sổ cái LedgerEntry.
     const transactionId = randomUUID();
 
     await tx.ledgerEntry.create({
@@ -637,6 +651,7 @@ export class LedgerService {
       }
     });
 
+    // 5. Tạo sự kiện Outbox thôgn báo biến động số dư
     if (toWallet.ownerType === OwnerType.USER && toWallet.userId) {
       await tx.walletOutboxEvent.create({
         data: {
@@ -655,6 +670,7 @@ export class LedgerService {
       });
     }
 
+    // 6. Trả kết quả.
     return {
       sourceWallet: updatedFrom,
       destinationWallet: updatedTo,

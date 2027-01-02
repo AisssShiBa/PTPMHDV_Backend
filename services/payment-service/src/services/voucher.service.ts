@@ -501,6 +501,7 @@ export async function consumeReservedVoucherInTx(
   return false;
 }
 
+// Trả lại voucher đang bị giữ tạm (RESERVED) cho một giao dịch thanh toán
 export async function releaseReservedVoucherInTx(
   tx: Prisma.TransactionClient,
   input: { userVoucherId: string; paymentId: string; now?: Date }
@@ -617,9 +618,11 @@ export class VoucherService {
     }));
   }
 
+  // Xử lý nghiệp vụ thu thập voucher vài ví của user khi nhiều người cùng ấn
   async claimVoucher(userId: string, rawCode: string, now: Date = new Date()) {
     const code = rawCode.trim().toUpperCase();
 
+    // 1. Mở transaction & khóa dữ liệu
     return await this.db.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<
         Array<{
@@ -639,6 +642,7 @@ export class VoucherService {
         FOR UPDATE
       `;
 
+      // 2. Kiểm tra tồn tại, trạng thái & thời hạn
       if (!rows || rows.length === 0) {
         throw createVoucherException(
           VOUCHER_ERROR_CODES.VOUCHER_NOT_FOUND,
@@ -668,6 +672,7 @@ export class VoucherService {
         );
       }
 
+      // 3. Kiểm tra tổng hạn mức phát hành (đã dùng / tối đa)
       const activeClaimCount = await tx.userVoucher.count({
         where: {
           voucherId: voucher.id,
@@ -677,6 +682,7 @@ export class VoucherService {
         },
       });
 
+      // 4. Kiểm giới hạn nhận của riêng user
       if (activeClaimCount >= voucher.totalQuota || voucher.usedCount >= voucher.totalQuota) {
         throw createVoucherException(
           VOUCHER_ERROR_CODES.VOUCHER_OUT_OF_QUOTA,
@@ -699,6 +705,7 @@ export class VoucherService {
         );
       }
 
+      // 6. Tạo bản ghi và trả kết quả
       const created = await tx.userVoucher.create({
         data: {
           userId,
@@ -812,11 +819,13 @@ export class VoucherService {
     });
   }
 
+  // Kiểm tra voucher có đùng được cho đơn hàng hiên tjia không và tính số tiền được giảm, không làm thay đổi trạng thái trong database
   async previewVoucher(
     userId: string,
     input: { voucherCode: string; paymentType: string; amount: string },
     now: Date = new Date()
   ): Promise<VoucherEligibilityResult> {
+    // Kiểm tra và chuyển hóa số tiền đầu vào
     const originalStr = normalizePositiveVndBigInt(input.amount, 'amount').toString();
     const code = input.voucherCode.trim().toUpperCase();
 
@@ -874,6 +883,7 @@ export class VoucherService {
     });
   }
 
+  // dùng để admin tạo một chương trình voucher mới
   async createAdminVoucher(input: {
     code: string;
     title: string;
@@ -887,6 +897,7 @@ export class VoucherService {
     startAt: string | Date;
     endAt: string | Date;
   }) {
+    // 1. Chuẩn hóa mã & kiểm tra thời gian hiệu lực
     const code = input.code.trim().toUpperCase();
     const startAt = toDate(input.startAt);
     const endAt = toDate(input.endAt);
@@ -894,6 +905,8 @@ export class VoucherService {
       throw new DomainException(400, 'VALIDATION_ERROR', 'endAt phải lớn hơn startAt.');
     }
 
+    // 2. Chuẩn hóa & và kiểm tra loại giao dịch áp dụng
+    // Không cho chuyển tiền P2P dùng được dùng voucher
     const applicableTypes = Array.from(
       new Set((input.applicableTypes ?? []).map((t) => t.trim().toUpperCase()).filter(Boolean))
     );
@@ -905,6 +918,7 @@ export class VoucherService {
       );
     }
 
+    // 3. Tạo bản ghi voucher trong Database
     try {
       const created = await this.db.voucher.create({
         data: {
@@ -944,7 +958,9 @@ export class VoucherService {
     }
   }
 
+  // Lấy danh sách tất cả voucher cho trang quản trị kèm sô liệu thống kê tình trạng sử dụng của từng voucher
   async listAdminVouchers(filter: { status?: VoucherStatus; search?: string } = {}) {
+    // 1. Lọc & tìm kiếm voucher
     const search = filter.search?.trim();
     const vouchers = await this.db.voucher.findMany({
       where: {
@@ -966,6 +982,7 @@ export class VoucherService {
       orderBy: { createdAt: 'desc' },
     });
 
+    // 2. Đếm thống kê theo từng trạng thái.
     return vouchers.map((v) => {
       let claimedCount = 0;
       let reservedCount = 0;
@@ -978,6 +995,7 @@ export class VoucherService {
         else if (uv.status === UserVoucherStatus.EXPIRED) expiredCount++;
       }
 
+      // 3. Trả danh sách chuẩn hóa
       return {
         ...serializeVoucher(v),
         claimedCount,
@@ -993,6 +1011,7 @@ export class VoucherService {
     });
   }
 
+  // Dùng để cập nhật trạng thái voucher
   async updateAdminVoucherStatus(id: string, status: VoucherStatus) {
     const existing = await this.db.voucher.findUnique({ where: { id } });
     if (!existing) {
