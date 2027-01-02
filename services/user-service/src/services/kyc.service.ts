@@ -60,7 +60,16 @@ export async function submitDocuments(profile: UserProfile, idNumber: string, fr
 }
 export async function documentUrl(profile: UserProfile) {
   if (!profile.kycObjectKey) throw new HttpError(404, 'NOT_FOUND', 'No uploaded KYC document')
-  return { url: await storage.url(profile.kycObjectKey), expiresIn: env.kycUrlTtlSeconds }
+  const [url, backUrl] = await Promise.all([
+    storage.url(profile.kycObjectKey),
+    profile.kycBackObjectKey ? storage.url(profile.kycBackObjectKey) : Promise.resolve(null),
+  ])
+  return {
+    url,
+    frontUrl: url,
+    ...(backUrl ? { backUrl } : {}),
+    expiresIn: env.kycUrlTtlSeconds,
+  }
 }
 export async function documentUrls(profile: UserProfile) {
   if (!profile.kycObjectKey || !profile.kycBackObjectKey)
